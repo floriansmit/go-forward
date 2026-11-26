@@ -14,12 +14,15 @@ import pytest
 from depth_preprocessing import (
     catalogue,
     discover_packages,
+    export_names,
     fit_depth,
+    horizon_depth_order,
     install_batch,
     prepare_batch,
     read_horizon,
     read_resqml,
     sample_horizon,
+    validate_companions,
 )
 from grdecl_mesh import load_grid, load_property
 from streamlit.testing.v1 import AppTest
@@ -172,7 +175,7 @@ def test_missing_companion_and_bad_coverage_fail_without_install(
         prepare_batch([row], top, base, tmp_path / "failed")
     assert not (tmp_path / "failed/manifest.json").exists()
     (package.parent / "model.h5").rename(package.parent / "elsewhere.h5")
-    with pytest.raises(ValueError, match="Missing HDF"):
+    with pytest.raises(ValueError, match="missing matching HDF"):
         read_resqml(row)
 
 
@@ -318,6 +321,14 @@ def test_preprocessing_workflow_fit_preview_and_install(
     ).disabled
     for window in roots:
         window.destroy.assert_called_once()
+    top_selector = next(
+        s for s in app.selectbox if s.label == "Present-day top horizon"
+    )
+    base_selector = next(
+        s for s in app.selectbox if s.label == "Present-day base horizon"
+    )
+    assert top_selector.value == str(horizons[0]) and top_selector.disabled
+    assert base_selector.value == str(horizons[1]) and base_selector.disabled
     next(
         b for b in app.button if b.label == "Fit selected grids and preview"
     ).click().run()
@@ -326,11 +337,95 @@ def test_preprocessing_workflow_fit_preview_and_install(
         s.value == "Depositional and present-day comparison" for s in app.subheader
     )
     assert not list((project / "original_grdecl").glob("*present_day.GRDECL"))
+    next(t for t in app.text_input if t.label == "Grid base name").set_value(
+        "Gassum"
+    ).run()
+    assert not app.exception and not app.error
     next(
         b for b in app.button if b.label == "Use present-day grids in workflow"
     ).click().run()
     assert not app.exception and not app.error
-    installed = list((project / "original_grdecl").glob("*present_day.GRDECL"))
+    installed = list((project / "original_grdecl").glob("Gassum_sim_*.GRDECL"))
     assert len(installed) == 1
     grid = load_grid(installed[0])
     np.testing.assert_allclose(grid.corners[0, 0, 0, 0, 2], 2000)
+
+
+def test_renamed_companion_verified_and_wrong_pair_rejected(package):
+    renamed = package.with_name("36.epc")
+    package.rename(renamed)
+    package.with_suffix(".h5").rename(renamed.with_suffix(".h5"))
+    rows = catalogue(renamed)
+    validate_companions(rows)
+    assert rows[0]["proxies"]["proxy"] == str(renamed.with_suffix(".h5"))
+    assert rows[0]["hdf_reference_fixes"]["proxy"]["declared"].endswith("model.h5")
+    validate_companions(rows)
+    assert rows[0]["declared_proxies"]["proxy"].endswith("model.h5")
+    assert read_resqml(rows[0])[0].shape == (3, 3, 3, 3)
+    with h5py.File(renamed.with_suffix(".h5"), "a") as hdf:
+        del hdf["poro"]
+    with pytest.raises(ValueError, match="No unique"):
+        validate_companions(rows)
+
+
+def test_horizon_order_uses_positive_down_depth(package, horizons, tmp_path):
+    xy = read_resqml(catalogue(package)[0])[0][0, ..., :2]
+    top, base, stats = horizon_depth_order(list(reversed(horizons)), xy=xy)
+    assert (top, base) == tuple(map(str, horizons))
+    assert stats[0]["Median depth (m)"] < stats[1]["Median depth (m)"]
+    elevations = []
+    for index, path in enumerate(horizons):
+        values = np.loadtxt(path)
+        values[:, 2] *= -1
+        target = tmp_path / f"elevation{index}.xyz"
+        np.savetxt(target, values)
+        elevations.append(target)
+    assert horizon_depth_order(elevations[::-1], positive_down=False, xy=xy)[
+        :2
+    ] == tuple(map(str, elevations))
+    crossing = np.loadtxt(horizons[1])
+    crossing[0, 2] = 1900
+    np.savetxt(horizons[1], crossing)
+    with pytest.raises(ValueError, match="cross or touch"):
+        horizon_depth_order(horizons, xy=xy)
+
+
+def test_named_install_preserves_simulation_numbers(package, horizons, tmp_path):
+    manifest = prepare_batch(catalogue(package), *horizons, tmp_path / "batch")
+    manifest["models"][0]["source_epc"] = "36.epc"
+    assert export_names(manifest, "name") == ["name_sim_36.GRDECL"]
+    paths = install_batch(manifest, tmp_path / "source", name_prefix="name")
+    assert Path(paths[0]).name == "name_sim_36.GRDECL"
+    with pytest.raises(ValueError, match="invalid filename"):
+        export_names(manifest, "../escape")
+
+
+def test_all_references_validated_before_writing(package, horizons, tmp_path):
+    rows = catalogue(package)
+    rows.append({**rows[0], "path": "/absent"})
+    output = tmp_path / "batch"
+    with pytest.raises(ValueError, match="required dataset"):
+        prepare_batch(rows, *horizons, output)
+    assert not output.exists()
+
+
+def test_renamed_pair_resolves_by_all_dataset_ids(package):
+    renamed = package.with_name("36.epc")
+    package.rename(renamed)
+    companion = package.with_suffix(".h5")
+    resolved = companion.with_name("36.h5")
+    companion.rename(resolved)
+    # A different file can exist at the stale stored reference.
+    with h5py.File(companion, "w") as hdf:
+        hdf["unrelated"] = [1]
+    rows = catalogue(renamed)
+    validate_companions(rows)
+    assert rows[0]["proxies"]["proxy"] == str(resolved)
+    assert rows[0]["hdf_reference_fixes"]["proxy"]["declared"] == str(companion)
+    read_resqml(rows[0])
+    assert rows[0]["hdf_reference_fixes"]["proxy"]["declared"] == str(companion)
+    # Matching geometry alone is insufficient if a property is missing.
+    with h5py.File(resolved, "a") as hdf:
+        del hdf["poro"]
+    with pytest.raises(ValueError, match="No unique"):
+        validate_companions(catalogue(renamed))

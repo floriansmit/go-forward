@@ -14,7 +14,9 @@ import streamlit as st
 from depth_preprocessing import (
     catalogue,
     discover_packages,
+    export_names,
     grid_from_nodes,
+    horizon_depth_order,
     install_batch,
     prepare_batch,
     read_horizon,
@@ -427,6 +429,28 @@ def render_preprocessing_tab(
     if not rows:
         st.info("Add one or more EPC packages with their HDF companions to begin.")
         return
+    corrections = {
+        (row["epc"], fix["declared"], fix["resolved"])
+        for row in rows
+        for fix in row.get("hdf_reference_fixes", {}).values()
+    }
+    if corrections:
+        st.info(
+            "Renamed HDF companions resolved by verifying all referenced dataset IDs. Original files were not modified."
+        )
+        st.dataframe(
+            pd.DataFrame(
+                [
+                    {
+                        "Package": Path(epc).name,
+                        "Stored reference": Path(declared).name,
+                        "Verified companion": Path(resolved).name,
+                    }
+                    for epc, declared, resolved in sorted(corrections)
+                ]
+            ),
+            hide_index=True,
+        )
     selected = st.multiselect(
         "Grids to fit",
         range(len(rows)),
@@ -537,19 +561,6 @@ def render_preprocessing_tab(
     if not registry["horizons"]:
         st.info("Import at least two depth horizons to fit this grid.")
         return
-    top_path = st.selectbox(
-        "Present-day top horizon",
-        registry["horizons"],
-        format_func=lambda p: Path(p).name,
-        key=prefix + "top",
-    )
-    base_path = st.selectbox(
-        "Present-day base horizon",
-        registry["horizons"],
-        index=min(1, len(registry["horizons"]) - 1),
-        format_func=lambda p: Path(p).name,
-        key=prefix + "base",
-    )
     unit = st.selectbox(
         "Horizon coordinate and depth units", ["m", "ft"], key=prefix + "unit"
     )
@@ -557,6 +568,58 @@ def render_preprocessing_tab(
         "Horizon Z convention",
         ["Positive depth downward", "Elevation positive upward"],
         key=prefix + "direction",
+    )
+    automatic = st.checkbox(
+        "Automatically select top and base from horizon depths",
+        value=True,
+        key=prefix + "auto_horizons",
+    )
+    ordering_valid = True
+    if automatic:
+        try:
+            with st.spinner(
+                "Comparing horizon depth distributions over the grid footprint..."
+            ):
+                inferred_top, inferred_base, statistics = horizon_depth_order(
+                    registry["horizons"],
+                    unit,
+                    direction == "Positive depth downward",
+                    nodes[0, ..., :2],
+                )
+            st.session_state[prefix + "top"] = inferred_top
+            st.session_state[prefix + "base"] = inferred_base
+            st.caption(
+                "Shallowest median depth is top; deepest is base. Horizons must remain separated at every grid pillar. Depths below are in metres, positive downward."
+            )
+            st.dataframe(
+                pd.DataFrame(
+                    [
+                        {
+                            **{k: v for k, v in item.items() if k != "path"},
+                            "Horizon": Path(item["path"]).name,
+                        }
+                        for item in statistics
+                    ]
+                ),
+                hide_index=True,
+            )
+        except (ValueError, OSError) as exc:
+            ordering_valid = False
+            st.error(f"Automatic horizon selection: {exc}")
+    top_path = st.selectbox(
+        "Present-day top horizon",
+        registry["horizons"],
+        format_func=lambda p: Path(p).name,
+        key=prefix + "top",
+        disabled=automatic,
+    )
+    base_path = st.selectbox(
+        "Present-day base horizon",
+        registry["horizons"],
+        index=min(1, len(registry["horizons"]) - 1),
+        format_func=lambda p: Path(p).name,
+        key=prefix + "base",
+        disabled=automatic,
     )
     st.caption(
         "RESQML CRS units and offsets are applied automatically. Horizons and grids must share the same projected map CRS and depth datum. This operation does not reproject coordinates."
@@ -600,7 +663,10 @@ def render_preprocessing_tab(
     if st.button(
         "Fit selected grids and preview",
         key=prefix + "fit",
-        disabled=top is None or base is None or top_path == base_path,
+        disabled=not ordering_valid
+        or top is None
+        or base is None
+        or top_path == base_path,
         type="primary",
     ):
         st.session_state.pop(state_key, None)
@@ -687,13 +753,34 @@ def render_preprocessing_tab(
     st.caption(
         "The fit preserves each layer’s fractional depth, including local pinchouts. It is a geometric transformation; porosity and other properties are not recalculated."
     )
+    name_prefix = st.text_input(
+        "Grid base name", value="present_day", key=prefix + "export_name"
+    )
+    naming_valid = True
+    try:
+        names = export_names(manifest, name_prefix)
+        st.dataframe(
+            pd.DataFrame(
+                [
+                    {
+                        "Source package": Path(r["source_epc"]).name,
+                        "Workflow grid filename": name,
+                    }
+                    for r, name in zip(manifest["models"], names)
+                ]
+            ),
+            hide_index=True,
+        )
+    except ValueError as exc:
+        naming_valid = False
+        st.error(str(exc))
     if st.button(
         "Use present-day grids in workflow",
         key=prefix + "install",
-        disabled=prepared.get("installed", False),
+        disabled=prepared.get("installed", False) or not naming_valid,
     ):
         try:
-            installed = install_batch(manifest, source_dir)
+            installed = install_batch(manifest, source_dir, name_prefix=name_prefix)
             prepared["installed"] = True
             prepared["installed_paths"] = installed
             (Path(record["fitted"]).parent / "installed.json").write_text(

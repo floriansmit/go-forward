@@ -16,8 +16,12 @@ It imports RESQML packages and fits their grid geometry between two depth horizo
    default; other time snapshots or realizations can be added. Dimensions and
    declared units are shown for every selected grid.
 3. Import depth horizons as ZMAP grids (`.dat`, `.zmap`, `.grd`) or numeric XYZ/CSV
-   files with three columns, no header: X, Y, Z. Choose which surface is top and
-   which is base, the horizon units (metres or feet), and the Z sign convention.
+   files with three columns, no header: X, Y, Z. Set the horizon units (metres or
+   feet) and Z sign convention. Automatic selection ranks median positive-down
+   depths over the previewed grid footprint, choosing the shallowest surface as
+   top and deepest as base. A depth-distribution table shows the result; crossing
+   or touching surfaces are rejected. Turn automatic selection off for manual
+   surface selection. Every fitted grid is checked for coverage and separation.
    **Browse horizon files...** opens a native multi-file picker; choose the files,
    then click **Add selected horizons**. Their paths are registered in place.
 4. Preview each depositional grid and the selected horizons. Grid previews offer
@@ -28,8 +32,13 @@ It imports RESQML packages and fits their grid geometry between two depth horizo
    before/after comparison for each selected model. Each corner keeps its original
    fractional depth between the source top and base. Local layer pinchouts remain
    pinched. The resulting top and base match the sampled target horizons.
-6. **Use present-day grids in workflow** installs the completed batch as new
-   `*_present_day.GRDECL` files in the project's source folder. They then appear in
+6. Enter a **Grid base name** and review the proposed filenames. For example,
+   `name` with source package `36.epc` becomes `name_sim_36.GRDECL`. Simulation
+   numbers are retained from numeric EPC names, with simulation titles and batch
+   order as fallbacks. Multiple snapshots of one simulation also include `_k_N`.
+   The name can change after fitting without recomputing geometry.
+   **Use present-day grids in workflow** installs the completed batch in the
+   project's source folder. They then appear in
    the model selectors used by the subsequent diagenesis and fracture workflows.
    Existing sources are never overwritten. A batch installs only if every selected
    model was fitted successfully. Changed input selections or file timestamps
@@ -43,6 +52,11 @@ and output paths. Installation is recorded separately in `installed.json`.
 Progress bars show package validation, metadata inspection and HDF geometry/
 property loading. Saving uploads reports the current file; depth fitting reports
 each grid's horizon sampling, deformation and output-writing stages.
+All selected grid dataset references are checked before any batch output is
+written. Renaming EPC/HDF files in Explorer does not update the HDF filename
+stored inside the EPC. If that reference fails, the loader accepts a same-stem
+HDF companion only when every referenced geometry and scalar-property dataset
+ID exists. It reports and records the resolution without modifying the inputs.
 
 The inventory distinguishes **EPC source units** from **geometry working/output
 units**. An exporter can store feet even when the original simulation used metres.

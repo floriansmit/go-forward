@@ -65,21 +65,75 @@ def discover_packages(folder, progress=None, catalogue_reader=None):
 
 
 def validate_companions(rows):
-    """Check unique HDF references, including files removed after cataloguing."""
-    companions = set()
+    """Validate UUID dataset references; repair only a verified same-stem pair.
+
+    Renaming files outside the exporter can leave a stale HDF reference. Filename
+    similarity alone is insufficient: every referenced dataset must exist.
+    """
+    groups = {}
     for row in rows:
-        for proxy in (row["proxy"], *(p["proxy"] for p in row["properties"])):
-            path = row["proxies"].get(proxy)
+        row.setdefault("declared_proxies", dict(row["proxies"]))
+        for proxy, path in [
+            (row["proxy"], row["path"]),
+            *((p["proxy"], p["path"]) for p in row["properties"]),
+        ]:
+            group = groups.setdefault((row["epc"], proxy), {"rows": [], "paths": set()})
+            group["rows"].append(row)
             if not path:
                 raise ValueError(
-                    f"{Path(row['epc']).name}: missing matching HDF companion reference"
+                    f"{Path(row['epc']).name}: unsupported non-HDF array in grid {row['title']}"
                 )
-            companions.add(path)
-    for path in companions:
-        if not Path(path).is_file():
+            group["paths"].add(path)
+    for (epc, proxy), group in groups.items():
+        row = group["rows"][0]
+        declared = row.get("declared_proxies", row["proxies"]).get(proxy)
+        if not declared:
             raise ValueError(
-                f"missing matching HDF companion: {path}. Re-add the EPC/HDF pair or load their local folder."
+                f"{Path(epc).name}: missing matching HDF companion reference"
             )
+        required = sorted(group["paths"])
+
+        def missing(candidate, required=required):
+            if not Path(candidate).is_file():
+                return required
+            try:
+                with h5py.File(candidate, "r") as hdf:
+                    return [
+                        path
+                        for path in required
+                        if path not in hdf or not isinstance(hdf[path], h5py.Dataset)
+                    ]
+            except OSError:
+                return required
+
+        absent = missing(declared)
+        resolved = declared
+        if absent:
+            candidates = [Path(epc).with_suffix(ext) for ext in (".h5", ".hdf5")]
+            matches = [
+                str(path)
+                for path in candidates
+                if str(path) != declared and not missing(path)
+            ]
+            if len(matches) != 1:
+                detail = (
+                    f"required dataset {absent[0]} is absent"
+                    if Path(declared).is_file()
+                    else "missing matching HDF companion"
+                )
+                raise ValueError(
+                    f"{Path(epc).name}: {detail} in {declared}. No unique same-named HDF file contains all expected UUID datasets. Re-export or restore the correct EPC/HDF pair."
+                )
+            resolved = matches[0]
+        for member in group["rows"]:
+            member.setdefault("declared_proxies", dict(member["proxies"]))
+            member["proxies"][proxy] = resolved
+            if resolved != declared:
+                member.setdefault("hdf_reference_fixes", {})[proxy] = {
+                    "declared": declared,
+                    "resolved": resolved,
+                    "verification": "all referenced UUID dataset paths exist",
+                }
 
 
 def catalogue(epc):
@@ -175,10 +229,16 @@ def _array(row, proxy, path):
             "Only explicit HDF point geometry and HDF scalar cell properties are supported"
         )
     with h5py.File(filename, "r") as h:
-        return h[path][()]
+        try:
+            return h[path][()]
+        except (KeyError, OSError) as exc:
+            raise ValueError(
+                f"{Path(row['epc']).name}, grid {row['title']}: could not read dataset {path} from {filename}: {exc}"
+            ) from exc
 
 
 def read_resqml(row):
+    validate_companions([row])
     if row["split"]:
         raise ValueError("Split pillars and K gaps are unsupported by the depth fitter")
     if row["geometry_defined"] != "true" or row["pillar_defined"] != "true":
@@ -403,6 +463,14 @@ def prepare_batch(
     Nothing is installed in the workflow source folder until the UI handoff.
     """
     output = Path(output).resolve()
+    # Inspect all selected HDF references before writing any grid outputs.
+    for index, row in enumerate(rows):
+        if progress:
+            progress(
+                0.1 * index / max(1, len(rows)),
+                f"Validating HDF references {index + 1}/{len(rows)}: {Path(row['epc']).name}",
+            )
+        validate_companions([row])
     output.mkdir(parents=True, exist_ok=False)
     top_surface = read_horizon(top_path, horizon_unit, positive_down)
     base_surface = read_horizon(base_path, horizon_unit, positive_down)
@@ -413,7 +481,7 @@ def prepare_batch(
         def report(step, message, model_index=index, model_name=Path(row["epc"]).name):
             if progress:
                 progress(
-                    (model_index * 5 + step) / total_steps,
+                    0.1 + 0.9 * (model_index * 5 + step) / total_steps,
                     f"Grid {model_index + 1}/{len(rows)} · {model_name}: {message}",
                 )
 
@@ -443,6 +511,7 @@ def prepare_batch(
                 "title": row["title"],
                 "source_epc": row["epc"],
                 "source_uuid": row["uuid"],
+                "hdf_reference_fixes": row.get("hdf_reference_fixes", {}),
                 "shape": row["shape"],
                 "original": str(original),
                 "fitted": str(present),
@@ -475,13 +544,91 @@ def prepare_batch(
     return manifest
 
 
-def install_batch(manifest, source_dir):
+def horizon_depth_order(paths, unit="m", positive_down=True, xy=None):
+    """Rank surfaces by median positive-down depth, checking local separation."""
+    if len(paths) < 2:
+        raise ValueError("Import at least two horizons to determine top and base")
+    ranked = []
+    for path in paths:
+        surface = read_horizon(path, unit, positive_down)
+        values = sample_horizon(surface, xy) if xy is not None else surface["z"]
+        values = np.asarray(values)
+        values = values[np.isfinite(values)]
+        if not values.size:
+            raise ValueError(f"No valid depths in {Path(path).name}")
+        ranked.append(
+            {
+                "path": str(path),
+                "Minimum depth (m)": float(values.min()),
+                "Median depth (m)": float(np.median(values)),
+                "Maximum depth (m)": float(values.max()),
+            }
+        )
+    ranked.sort(key=lambda item: item["Median depth (m)"])
+    top, base = ranked[0]["path"], ranked[-1]["path"]
+    if xy is not None:
+        upper = sample_horizon(read_horizon(top, unit, positive_down), xy)
+        lower = sample_horizon(read_horizon(base, unit, positive_down), xy)
+        if np.any(lower <= upper):
+            raise ValueError(
+                "Automatically selected horizons cross or touch within the grid footprint"
+            )
+    elif ranked[0]["Median depth (m)"] == ranked[-1]["Median depth (m)"]:
+        raise ValueError(
+            "Horizon depth distributions do not identify a distinct top and base"
+        )
+    return top, base, ranked
+
+
+def export_names(manifest, prefix):
+    """Keep simulation numbers from EPC names, with title and ordinal fallbacks."""
+    prefix = prefix.strip()
+    if (
+        not prefix
+        or re.search(r'[<>:"/\\|?*\x00-\x1f]', prefix)
+        or prefix.endswith(".")
+    ):
+        raise ValueError(
+            "Enter a grid base name without path separators or invalid filename characters"
+        )
+    numbers = []
+    for index, record in enumerate(manifest["models"], 1):
+        stem = Path(record["source_epc"]).stem
+        match = re.search(
+            r"(?:simu?|simulation)[_-]?(\d+)", record["title"], re.IGNORECASE
+        )
+        numbers.append(
+            str(int(stem))
+            if stem.isdigit()
+            else str(int(match[1]))
+            if match
+            else str(index)
+        )
+    names = [
+        f"{prefix}_sim_{number}"
+        + (f"_k_{record['shape'][0]}" if numbers.count(number) > 1 else "")
+        + ".GRDECL"
+        for record, number in zip(manifest["models"], numbers)
+    ]
+    if len({name.casefold() for name in names}) != len(names):
+        raise ValueError(
+            "Multiple selected grids have the same simulation number and layer count; select one snapshot per simulation"
+        )
+    return names
+
+
+def install_batch(manifest, source_dir, name_prefix=None):
     """Install only successful fitted outputs, with no overwrite and rollback."""
     source_dir = Path(source_dir)
     source_dir.mkdir(parents=True, exist_ok=True)
+    names = (
+        export_names(manifest, name_prefix)
+        if name_prefix is not None
+        else [Path(r["fitted"]).name for r in manifest["models"]]
+    )
     files = [
-        (Path(r["fitted"]), source_dir / Path(r["fitted"]).name)
-        for r in manifest["models"]
+        (Path(r["fitted"]), source_dir / name)
+        for r, name in zip(manifest["models"], names)
     ]
     if len({b.name for _, b in files}) != len(files) or any(
         b.exists() for _, b in files

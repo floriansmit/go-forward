@@ -269,6 +269,13 @@ def test_preprocessing_workflow_fit_preview_and_install(
         json.dumps({"epc": [str(package)], "horizons": [str(p) for p in horizons]}),
         encoding="utf-8",
     )
+    if profile == "MVP":
+        failed = tmp_path / "failed_upload" / "incomplete.epc"
+        failed.parent.mkdir()
+        failed.write_bytes(package.read_bytes())
+        registry = json.loads((work / "inputs.json").read_text())
+        registry["epc"].insert(0, str(failed))
+        (work / "inputs.json").write_text(json.dumps(registry), encoding="utf-8")
     monkeypatch.setenv("GO_FORWARD_DATA_ROOT", str(data))
     monkeypatch.setenv("GO_FORWARD_RUNTIME_HOME", str(tmp_path / "runtime"))
     app = AppTest.from_file(
@@ -278,6 +285,11 @@ def test_preprocessing_workflow_fit_preview_and_install(
     assert not app.exception
     assert app.tabs[0].label == "Pre-processing"
     assert not app.error, [e.value for e in app.error]
+    if profile == "MVP":
+        assert any(
+            "1 incomplete or unreadable packages skipped" in w.value
+            for w in app.warning
+        )
     browse = next(b for b in app.button if b.label == "Browse...")
     browse.click().run()
     assert not app.exception

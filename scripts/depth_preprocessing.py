@@ -58,16 +58,28 @@ def discover_packages(folder, progress=None, catalogue_reader=None):
                 f"Checking package {index + 1}/{len(packages)}: {epc.name}",
             )
         rows = (catalogue_reader or catalogue)(epc)
-        for row in rows:
-            for proxy in (row["proxy"], *(p["proxy"] for p in row["properties"])):
-                companion = row["proxies"].get(proxy)
-                if not companion or not Path(companion).is_file():
-                    raise ValueError(
-                        f"{epc.name}: missing matching HDF companion; keep it alongside the EPC"
-                    )
+        validate_companions(rows)
     if progress:
         progress(1.0, f"{len(packages)} EPC/HDF packages validated")
     return [str(p) for p in packages]
+
+
+def validate_companions(rows):
+    """Check unique HDF references, including files removed after cataloguing."""
+    companions = set()
+    for row in rows:
+        for proxy in (row["proxy"], *(p["proxy"] for p in row["properties"])):
+            path = row["proxies"].get(proxy)
+            if not path:
+                raise ValueError(
+                    f"{Path(row['epc']).name}: missing matching HDF companion reference"
+                )
+            companions.add(path)
+    for path in companions:
+        if not Path(path).is_file():
+            raise ValueError(
+                f"missing matching HDF companion: {path}. Re-add the EPC/HDF pair or load their local folder."
+            )
 
 
 def catalogue(epc):

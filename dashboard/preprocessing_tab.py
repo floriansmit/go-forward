@@ -19,6 +19,7 @@ from depth_preprocessing import (
     prepare_batch,
     read_horizon,
     read_resqml,
+    validate_companions,
 )
 from grdecl_mesh import mesh_figure
 
@@ -31,7 +32,9 @@ def cached_catalogue(path, mtime, size):
 def catalogue_snapshot(path):
     path = Path(path)
     stamp = path.stat()
-    return cached_catalogue(str(path), stamp.st_mtime_ns, stamp.st_size)
+    rows = cached_catalogue(str(path), stamp.st_mtime_ns, stamp.st_size)
+    validate_companions(rows)
+    return rows
 
 
 @st.cache_data(max_entries=2, show_spinner=False)
@@ -392,6 +395,7 @@ def render_preprocessing_tab(
                 )
     rows = []
     defaults = []
+    skipped = []
     inventory_progress = (
         st.progress(0.0, text="Reading RESQML package metadata...")
         if registry["epc"]
@@ -404,17 +408,22 @@ def render_preprocessing_tab(
                 text=f"Reading package {index + 1}/{len(registry['epc'])}: {Path(filename).name}",
             )
             p = Path(filename)
-            stamp = p.stat()
-            group = cached_catalogue(str(p), stamp.st_mtime_ns, stamp.st_size)
+            group = catalogue_snapshot(p)
             defaults.append(len(rows) + len(group) - 1)
             rows.extend(group)
         except (ValueError, OSError, KeyError, BadZipFile) as exc:
-            st.error(f"{Path(filename).name}: {exc}")
+            skipped.append({"Package": str(filename), "Reason": str(exc)})
     if inventory_progress:
         inventory_progress.progress(
             1.0,
             text=f"{len(registry['epc'])} packages inspected · {len(rows)} grids available",
         )
+    if skipped:
+        st.warning(
+            f"{len(skipped)} incomplete or unreadable packages skipped. Re-add their EPC/HDF pairs or load the complete local folder."
+        )
+        with st.expander("Skipped package details"):
+            st.dataframe(pd.DataFrame(skipped), hide_index=True, width="stretch")
     if not rows:
         st.info("Add one or more EPC packages with their HDF companions to begin.")
         return

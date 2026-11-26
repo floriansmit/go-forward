@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 from uuid import uuid4
@@ -451,6 +452,10 @@ def render_preprocessing_tab(
             ),
             hide_index=True,
         )
+    # Index-based selections must not transfer to different grids after imports change.
+    inventory_key = hashlib.sha256(
+        json.dumps([(row["epc"], row["uuid"]) for row in rows]).encode("utf-8")
+    ).hexdigest()[:16]
     selected = st.multiselect(
         "Grids to fit",
         range(len(rows)),
@@ -458,7 +463,7 @@ def render_preprocessing_tab(
         format_func=lambda i: (
             f"{Path(rows[i]['epc']).name} · {rows[i]['title']} · {rows[i]['shape'][2]} × {rows[i]['shape'][1]} × {rows[i]['shape'][0]}"
         ),
-        key=prefix + "models",
+        key=prefix + "models:" + inventory_key,
     )
     st.caption(
         "The fullest grid in each package is selected initially. Select additional snapshots or realizations to process them together."
@@ -491,7 +496,7 @@ def render_preprocessing_tab(
         "Grid to preview",
         selected,
         format_func=lambda i: rows[i]["title"],
-        key=prefix + "preview_model",
+        key=prefix + "preview_model:" + inventory_key,
     )
     mode = st.selectbox(
         "Preview display",

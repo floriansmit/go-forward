@@ -349,6 +349,15 @@ def test_preprocessing_workflow_fit_preview_and_install(
     assert len(installed) == 1
     grid = load_grid(installed[0])
     np.testing.assert_allclose(grid.corners[0, 0, 0, 0, 2], 2000)
+    # New imports select the fullest grid in each package instead of retaining
+    # indices from the previous inventory.
+    second = package.with_name("second.epc")
+    second.write_bytes(package.read_bytes())
+    saved["epc"] = [str(package), str(second)]
+    (work / "inputs.json").write_text(json.dumps(saved), encoding="utf-8")
+    app.run()
+    assert not app.exception and not app.error
+    assert len(next(m for m in app.multiselect if m.label == "Grids to fit").value) == 2
 
 
 def test_renamed_companion_verified_and_wrong_pair_rejected(package):

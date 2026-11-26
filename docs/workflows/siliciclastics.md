@@ -31,6 +31,35 @@ DionisosFlow import or any T>Map append-back approach.
 
 ![Siliciclastics Model Preparation](../assets/images/siliciclastics_tab1_prepare.png)
 
+### Interactive grid-cell viewer
+
+Select the original or an augmented GRDECL in the Viewer to display its actual
+corner-point cells. The default **3D viewer** supports drag-to-orbit, scroll zoom
+and hover inspection of I/J/K, CellIndex and the selected property. **Grid display**
+offers the full model, a movable I/J cutaway, or a single I, J or K layer. The
+K-layer range clips the volume, and **Visible facies** filters categorical values
+and exposes their internal boundaries. Vertical exaggeration changes the display
+aspect only; coordinates and property values remain unchanged.
+
+**Map viewer** displays a selected K layer's top faces; **Cross-section** displays
+a complete I/J/K cell slice that can also be rotated. This replaces the former
+experimental K-layer preview checkbox. Converted and reduced point sets continue
+to use point views because they do not contain cell geometry.
+
+Grid-cell rendering uses all cells from the GRDECL, independently of **Maximum
+plotted rows**. Shared coincident internal faces are removed before sending the
+mesh to the browser. Fault-side faces, inclined pillars, MAPAXES and inactive
+ACTNUM cells are respected. Missing property values are omitted. Returned DFN
+table properties are joined by CellIndex and display only cells with results.
+Large, heavily faulted or heavily filtered grids can produce more exposed faces
+and require more browser memory; clip the grid to inspect a smaller region.
+
+The viewer accepts inline SPECGRID/COORD/ZCORN geometry and numeric cell
+properties, with optional MAPAXES, GRIDUNIT, MAPUNITS and ACTNUM. Units default
+to metres when GRIDUNIT is absent. Its cached geometry reloads when the file's
+size or modification time changes. Camera orientation is retained while changing
+filters and slices within a view.
+
 ---
 
 ## 2. Diagenesis Modelling Approaches (T>Map)

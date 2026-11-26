@@ -576,107 +576,6 @@ def plot_map_with_cells(
     st.plotly_chart(fig, width="stretch", key=key)
 
 
-def plot_grdecl_k_mesh(
-    grdecl_path: str,
-    property_keyword: str,
-    k_layer: int,
-    title: str,
-    colors: dict[int, str] | None = None,
-    continuous_limits: tuple[float, float] | None = None,
-    key: str | None = None,
-) -> None:
-    """Render one real GRDECL K-layer as a single WebGL mesh.
-
-    Only the top faces of the selected layer are constructed. This makes a
-    GRDECL visibly distinct from a point set without generating a full-volume
-    mesh or one Plotly trace per cell.
-    """
-    cells = grdecl_cell_polygons(Path(grdecl_path), property_keyword, k_layer)
-    if cells.empty or property_keyword not in cells:
-        st.warning("Could not build a GRDECL cell mesh for this layer and property.")
-        return
-    values = pd.to_numeric(cells[property_keyword], errors="coerce")
-    is_discrete = is_discrete_facies_property(property_keyword, values.to_numpy())
-    if not is_discrete:
-        cells = cells.loc[valid_continuous_mask(values)].copy()
-        values = pd.to_numeric(cells[property_keyword], errors="coerce")
-        if cells.empty:
-            st.warning("No valid values are available for this GRDECL cell layer.")
-            return
-
-    # Four unshared vertices per cell preserve a constant cell value, while
-    # the whole layer is still drawn with one Mesh3d WebGL trace.
-    x: list[float] = []
-    y: list[float] = []
-    z: list[float] = []
-    tri_i: list[int] = []
-    tri_j: list[int] = []
-    tri_k: list[int] = []
-    customdata: list[list[float | int]] = []
-    face_colors: list[str] = []
-    intensities: list[float] = []
-    for cell_number, (_, row) in enumerate(cells.iterrows()):
-        base = cell_number * 4
-        x.extend([float(row["X0"]), float(row["X1"]), float(row["X2"]), float(row["X3"])])
-        y.extend([float(row["Y0"]), float(row["Y1"]), float(row["Y2"]), float(row["Y3"])])
-        z.extend([float(row["Z0_top"]), float(row["Z1_top"]), float(row["Z2_top"]), float(row["Z3_top"])])
-        tri_i.extend([base, base])
-        tri_j.extend([base + 1, base + 2])
-        tri_k.extend([base + 2, base + 3])
-        raw_value = float(row[property_keyword])
-        customdata.extend([[int(row["I"]), int(row["J"]), int(row["K"]), raw_value]] * 4)
-        if is_discrete:
-            category = int(round(raw_value))
-            colour = (colors or {}).get(category, default_facies_color(category))
-            face_colors.extend([colour, colour])
-        else:
-            display_value = float(np.log10(max(raw_value, 1e-12))) if "perm" in property_keyword.lower() else raw_value
-            intensities.extend([display_value] * 4)
-
-    mesh_args: dict[str, object] = {
-        "x": x, "y": y, "z": z,
-        "i": tri_i, "j": tri_j, "k": tri_k,
-        "customdata": customdata,
-        "flatshading": True,
-        "hovertemplate": (f"<b>{property_keyword}: %{{customdata[3]}}</b><br>"
-                          "I,J,K: %{customdata[0]}, %{customdata[1]}, %{customdata[2]}<extra></extra>"),
-        "name": f"GRDECL cells, K={k_layer}",
-        "showscale": not is_discrete,
-    }
-    if is_discrete:
-        mesh_args["facecolor"] = face_colors
-    else:
-        low_high = continuous_limits
-        if low_high is None:
-            finite = np.asarray(intensities, dtype=float)
-            low_high = (float(finite.min()), float(finite.max()))
-        if low_high[0] == low_high[1]:
-            low_high = (low_high[0] - 0.5, low_high[1] + 0.5)
-        mesh_args.update({
-            "intensity": intensities,
-            "intensitymode": "vertex",
-            "colorscale": "Viridis",
-            "cmin": low_high[0],
-            "cmax": low_high[1],
-            "colorbar": {"title": f"{property_keyword}{' (log10 mD)' if 'perm' in property_keyword.lower() else ''}"},
-        })
-    fig = go.Figure(go.Mesh3d(**mesh_args))
-    fig.update_layout(
-        height=560,
-        margin=dict(l=10, r=10, t=45, b=10),
-        title=title,
-        dragmode="pan",
-        scene={
-            "aspectmode": "data",
-            "camera": {"projection": {"type": "orthographic"}, "eye": {"x": 0, "y": 0, "z": 2.2}, "up": {"x": 0, "y": 1, "z": 0}},
-            "xaxis": {"title": "X"}, "yaxis": {"title": "Y"}, "zaxis": {"visible": False},
-        },
-        showlegend=False,
-    )
-    st.plotly_chart(fig, width="stretch", key=key)
-    st.caption(f"True GRDECL top faces for K={k_layer}: {len(cells):,} cells rendered as one WebGL mesh.")
-
-
 def plot_section_with_cells(
     df: pd.DataFrame,
     color_column: str,
@@ -2943,7 +2842,10 @@ def grdecl_dimensions(path_text: str) -> tuple[int, int, int]:
 def grdecl_dataframe(path_text: str, property_keyword: str | None, max_rows: int) -> pd.DataFrame:
     path = Path(path_text)
     nx, ny, nz = grdecl_dimensions(path_text)
-    centers = grdecl_cell_centers(path)
+    from grid_viewer import cached_grid
+    stamp = path.stat()
+    centers = cached_grid(str(path), stamp.st_mtime_ns, stamp.st_size).corners.mean(axis=-2).reshape(-1, 3).copy()
+    centers[:, 2] *= -1
     df = pd.DataFrame(centers, columns=["X", "Y", "Z"])
     n = len(df)
     cell_index = np.arange(n)
@@ -3243,7 +3145,26 @@ def visualization_panel(
     # Check if we have cell polygon data
     has_cells = all(col in df.columns for col in ["X0", "Y0", "X1", "Y1", "X2", "Y2", "X3", "Y3"])
     
-    view = st.radio("View", ["Map viewer", "Cross-section", "3D viewer", "Data table"], horizontal=True, key=f"{key}_view")
+    view = st.radio("View", ["Map viewer", "Cross-section", "3D viewer", "Data table"], index=2 if grdecl_path else 0, horizontal=True, key=f"{key}_view")
+    # A real GRDECL uses full-resolution corner-point surfaces. Pointsets
+    # retain the existing point views, even if they carry I/J/K columns.
+    if grdecl_path is not None and Path(grdecl_path).is_file() and view != "Data table":
+        from grid_viewer import render_grid_viewer
+
+        mesh_categories = render_grid_viewer(
+            grdecl_path, df, color_column, view, key,
+            discrete_check=is_discrete_facies_property,
+            palette_reader=read_facies_config,
+            default_colour=default_facies_color,
+            facies_label=facies_label,
+            continuous_limits=continuous_limits,
+            colorscale=continuous_color_scale(color_column),
+            values_from_table=dynamic_continuous_scale,
+        )
+        if mesh_categories:
+            st.divider()
+            facies_color_settings(mesh_categories, f"{key}_facies")
+        return
     if has_cells and is_grdecl:
         if cell_only:
             visualization_mode = "Cells"
@@ -3288,38 +3209,10 @@ def visualization_panel(
             if is_grdecl and "K" in plot_df.columns:
                 k_min, k_max = int(plot_df["K"].min()), int(plot_df["K"].max())
                 slice_mode = st.radio("Map slice", ["K layer", "Depth band below model top"], horizontal=True, key=f"{key}_point_slice_mode")
-                show_mesh = False
                 if slice_mode == "K layer":
                     selected_k = k_layer_selector(f"{key}_point_k_layer", k_min, k_max)
                     point_layer = viewer_df[viewer_df["K"] == selected_k]
                     title = f"Map viewer (points, K={selected_k})"
-                    can_show_mesh = (
-                        grdecl_path is not None
-                        and Path(grdecl_path).is_file()
-                        and color_column != "CellIndex"
-                    )
-                    if can_show_mesh:
-                        show_mesh = st.checkbox(
-                            "Show true GRDECL cells for selected K layer (experimental)",
-                            key=f"{key}_k_mesh",
-                            help=(
-                                "Renders the top faces of this one K layer from COORD and ZCORN as a single "
-                                "WebGL mesh. This is much lighter than the earlier per-cell polygon view, but "
-                                "still more demanding than points."
-                            ),
-                        )
-                    elif grdecl_path is not None and color_column == "CellIndex":
-                        st.caption("True-cell view requires a GRDECL property. Select Facies or another grid property instead of CellIndex.")
-                    if show_mesh:
-                        plot_grdecl_k_mesh(
-                            grdecl_path,
-                            color_column,
-                            selected_k,
-                            f"Map viewer (true GRDECL cells, K={selected_k})",
-                            colors if is_discrete else None,
-                            continuous_limits,
-                            key=f"{key}_k_mesh_plot",
-                        )
                 else:
                     max_depth = float((viewer_df.groupby(["I", "J"])["Z"].transform("max") - viewer_df["Z"]).max())
                     st.caption("Uses the shallowest exported point in each I/J column as the local model top. Only real points within the chosen depth band are shown; gaps reveal reduced sampling coverage.")
@@ -3327,8 +3220,7 @@ def visualization_panel(
                     half_thickness = st.slider("Depth-band half-thickness (m)", 1.0, max(1.0, max_depth / 2.0), min(5.0, max(1.0, max_depth / 2.0)), step=1.0, key=f"{key}_point_depth_band")
                     point_layer = slice_depth_band_below_top(viewer_df, depth_below_top, half_thickness)
                     title = f"Map viewer (points, {depth_below_top:g} ± {half_thickness:g} m below model top)"
-                if not show_mesh:
-                    plot_map(point_layer, color_column, title, colors if is_discrete else None, key=f"{key}_point_map", extent=map_extent, continuous_limits=continuous_limits)
+                plot_map(point_layer, color_column, title, colors if is_discrete else None, key=f"{key}_point_map", extent=map_extent, continuous_limits=continuous_limits)
             else:
                 plot_map(viewer_df, color_column, "Map viewer", colors if is_discrete else None, key=f"{key}_point_map", extent=map_extent, continuous_limits=continuous_limits)
     elif view == "3D viewer":
@@ -3444,7 +3336,10 @@ def augmented_grdecl_dataframe(path_text: str, max_rows: int) -> pd.DataFrame:
     """Load all cell-sized properties in an augmented GRDECL for Tab 3."""
     path = Path(path_text)
     nx, ny, nz = grdecl_dimensions(path_text)
-    centres = grdecl_cell_centers(path)
+    from grid_viewer import cached_grid
+    stamp = path.stat()
+    centres = cached_grid(str(path), stamp.st_mtime_ns, stamp.st_size).corners.mean(axis=-2).reshape(-1, 3).copy()
+    centres[:, 2] *= -1
     df = pd.DataFrame(centres, columns=["X", "Y", "Z"])
     cell_index = np.arange(len(df))
     df["CellIndex"] = cell_index

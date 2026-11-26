@@ -23,9 +23,15 @@ from depth_preprocessing import (
 from grdecl_mesh import mesh_figure
 
 
-@st.cache_data(max_entries=4, show_spinner=False)
+@st.cache_data(max_entries=64, show_spinner=False)
 def cached_catalogue(path, mtime, size):
     return catalogue(path)
+
+
+def catalogue_snapshot(path):
+    path = Path(path)
+    stamp = path.stat()
+    return cached_catalogue(str(path), stamp.st_mtime_ns, stamp.st_size)
 
 
 @st.cache_data(max_entries=2, show_spinner=False)
@@ -39,14 +45,20 @@ def source_arrays(row):
     return cached_source(json.dumps(row, sort_keys=True), signatures)
 
 
-def save_uploads(files, folder):
+def save_uploads(files, folder, progress=None):
     folder.mkdir(parents=True, exist_ok=False)
     result = []
-    for f in files:
+    for index, f in enumerate(files):
+        if progress:
+            progress(
+                index / len(files), f"Saving file {index + 1}/{len(files)}: {f.name}"
+            )
         path = folder / Path(f.name).name
         with path.open("xb") as target:
             target.write(f.getbuffer())
         result.append(str(path))
+    if progress:
+        progress(1.0, f"{len(files)} files saved")
     return result
 
 
@@ -177,7 +189,14 @@ def grid_preview(
 
 @st.fragment
 def render_preprocessing_tab(
-    project, source_dir, *, palette_reader, facies_label, default_colour, folder_picker
+    project,
+    source_dir,
+    *,
+    palette_reader,
+    facies_label,
+    default_colour,
+    folder_picker,
+    file_picker,
 ):
     work = Path(project) / "Pre-processing"
     work.mkdir(parents=True, exist_ok=True)
@@ -227,7 +246,20 @@ def render_preprocessing_tab(
             disabled=not folder.strip(),
         ):
             try:
-                packages_in_folder = discover_packages(folder.strip().strip('"'))
+                with st.status("Loading RESQML folder...", expanded=True) as status:
+                    bar = st.progress(0.0, text="Scanning folder...")
+                    packages_in_folder = discover_packages(
+                        folder.strip().strip('"'),
+                        progress=lambda value, message: bar.progress(
+                            value, text=message
+                        ),
+                        catalogue_reader=catalogue_snapshot,
+                    )
+                    status.update(
+                        label=f"{len(packages_in_folder)} EPC/HDF packages validated",
+                        state="complete",
+                        expanded=False,
+                    )
                 added = [p for p in packages_in_folder if p not in registry["epc"]]
                 registry["epc"].extend(added)
                 registry_path.write_text(
@@ -236,7 +268,6 @@ def render_preprocessing_tab(
                 st.session_state[prefix + "folder_notice"] = (
                     f"{len(added)} RESQML packages added. HDF files are read in place."
                 )
-                st.rerun(scope="fragment")
             except (ValueError, OSError, KeyError, BadZipFile) as exc:
                 st.error(str(exc))
         if st.session_state.get(prefix + "folder_notice"):
@@ -254,16 +285,72 @@ def render_preprocessing_tab(
             key=prefix + "save_packages",
         ):
             try:
-                paths = save_uploads(packages, work / "inputs" / uuid4().hex)
+                with st.status(
+                    "Saving uploaded RESQML files...", expanded=True
+                ) as status:
+                    bar = st.progress(0.0, text="Starting file save...")
+                    paths = save_uploads(
+                        packages,
+                        work / "inputs" / uuid4().hex,
+                        progress=lambda value, message: bar.progress(
+                            value, text=message
+                        ),
+                    )
+                    status.update(
+                        label=f"{len(paths)} files saved",
+                        state="complete",
+                        expanded=False,
+                    )
                 registry["epc"] += [
                     p for p in paths if Path(p).suffix.lower() == ".epc"
                 ]
                 registry_path.write_text(
                     json.dumps(registry, indent=2), encoding="utf-8"
                 )
-                st.rerun(scope="fragment")
             except (ValueError, OSError) as exc:
                 st.error(str(exc))
+        st.button(
+            "Browse horizon files...",
+            icon=":material/file_open:",
+            key=prefix + "browse_horizons",
+            on_click=file_picker,
+            kwargs={
+                "selection_key": prefix + "local_horizons",
+                "error_key": prefix + "horizon_browse_error",
+                "title": "Select top/base depth horizon files",
+                "filetypes": [
+                    ("Depth horizons", "*.dat *.zmap *.grd *.xyz *.csv *.txt"),
+                    ("All files", "*.*"),
+                ],
+            },
+        )
+        if st.session_state.get(prefix + "horizon_browse_error"):
+            st.error(st.session_state[prefix + "horizon_browse_error"])
+        chosen_horizons = st.session_state.get(prefix + "local_horizons", [])
+        if chosen_horizons:
+            st.caption(
+                "Selected horizons: " + ", ".join(Path(p).name for p in chosen_horizons)
+            )
+        if st.button(
+            "Add selected horizons",
+            key=prefix + "add_horizons",
+            disabled=not chosen_horizons,
+        ):
+            paths = [Path(p).resolve() for p in chosen_horizons]
+            if any(
+                not p.is_file()
+                or p.suffix.lower()
+                not in {".dat", ".zmap", ".grd", ".xyz", ".csv", ".txt"}
+                for p in paths
+            ):
+                st.error("Choose existing ZMAP, XYZ or CSV horizon files.")
+            else:
+                registry["horizons"] = list(
+                    dict.fromkeys([*registry["horizons"], *(str(p) for p in paths)])
+                )
+                registry_path.write_text(
+                    json.dumps(registry, indent=2), encoding="utf-8"
+                )
         horizons = st.file_uploader(
             "Depth horizons (ZMAP .dat/.zmap/.grd or numeric XYZ/CSV)",
             type=["dat", "zmap", "grd", "xyz", "csv", "txt"],
@@ -279,7 +366,6 @@ def render_preprocessing_tab(
                 horizons, work / "horizons" / uuid4().hex
             )
             registry_path.write_text(json.dumps(registry, indent=2), encoding="utf-8")
-            st.rerun(scope="fragment")
         local = st.text_area(
             "Or add local EPC and horizon paths (one file per line)",
             key=prefix + "local",
@@ -304,11 +390,19 @@ def render_preprocessing_tab(
                 registry_path.write_text(
                     json.dumps(registry, indent=2), encoding="utf-8"
                 )
-                st.rerun(scope="fragment")
     rows = []
     defaults = []
-    for filename in registry["epc"]:
+    inventory_progress = (
+        st.progress(0.0, text="Reading RESQML package metadata...")
+        if registry["epc"]
+        else None
+    )
+    for index, filename in enumerate(registry["epc"]):
         try:
+            inventory_progress.progress(
+                index / len(registry["epc"]),
+                text=f"Reading package {index + 1}/{len(registry['epc'])}: {Path(filename).name}",
+            )
             p = Path(filename)
             stamp = p.stat()
             group = cached_catalogue(str(p), stamp.st_mtime_ns, stamp.st_size)
@@ -316,6 +410,11 @@ def render_preprocessing_tab(
             rows.extend(group)
         except (ValueError, OSError, KeyError, BadZipFile) as exc:
             st.error(f"{Path(filename).name}: {exc}")
+    if inventory_progress:
+        inventory_progress.progress(
+            1.0,
+            text=f"{len(registry['epc'])} packages inspected · {len(rows)} grids available",
+        )
     if not rows:
         st.info("Add one or more EPC packages with their HDF companions to begin.")
         return
@@ -340,8 +439,9 @@ def render_preprocessing_tab(
                     "I": rows[i]["shape"][2],
                     "J": rows[i]["shape"][1],
                     "K": rows[i]["shape"][0],
-                    "Source XY units": rows[i]["crs"]["ProjectedUom"],
-                    "Source depth units": rows[i]["crs"]["VerticalUom"],
+                    "EPC source XY units": rows[i]["crs"]["ProjectedUom"],
+                    "EPC source depth units": rows[i]["crs"]["VerticalUom"],
+                    "Geometry working/output units": "m",
                 }
                 for i in selected
             ]
@@ -351,6 +451,9 @@ def render_preprocessing_tab(
     )
     if not selected:
         return
+    st.caption(
+        "Source units above come from the EPC metadata. All grid geometry previews and GRDECL geometry use metres; feet are converted using 1 ft = 0.3048 m. Horizon units are selected separately below."
+    )
     preview_index = st.selectbox(
         "Grid to preview",
         selected,
@@ -382,8 +485,22 @@ def render_preprocessing_tab(
                 key=prefix + "preview_layer",
             )
     try:
-        nodes, props, active, _ = source_arrays(rows[preview_index])
-        with st.expander("Preview depositional grid", expanded=True):
+        with st.status("Loading selected RESQML grid...", expanded=True) as status:
+            bar = st.progress(0.1, text="Reading HDF geometry and scalar properties...")
+            nodes, props, active, _ = source_arrays(rows[preview_index])
+            bar.progress(
+                1.0,
+                text=f"{active.size:,} cells loaded; coordinates converted to metres",
+            )
+            status.update(
+                label=f"{active.size:,} cells loaded · working units: metres",
+                state="complete",
+                expanded=False,
+            )
+        with (
+            st.expander("Preview depositional grid", expanded=True),
+            st.spinner("Building 3D cell surfaces..."),
+        ):
             grid_preview(
                 nodes,
                 props,
@@ -399,6 +516,15 @@ def render_preprocessing_tab(
     except (ValueError, OSError, KeyError) as exc:
         st.error(f"Source preview: {exc}")
         return
+    spacing_i = float(
+        np.median(np.linalg.norm(np.diff(nodes[0, ..., :2], axis=1), axis=-1))
+    )
+    spacing_j = float(
+        np.median(np.linalg.norm(np.diff(nodes[0, ..., :2], axis=0), axis=-1))
+    )
+    st.caption(
+        f"Imported horizontal spacing: I ≈ {spacing_i:,.1f} m; J ≈ {spacing_j:,.1f} m. Geometry axes and exported GRDECL geometry are in metres."
+    )
     if not registry["horizons"]:
         st.info("Import at least two depth horizons to fit this grid.")
         return
@@ -470,7 +596,10 @@ def render_preprocessing_tab(
     ):
         st.session_state.pop(state_key, None)
         try:
-            with st.spinner("Fitting all selected grids to present-day depth…"):
+            with st.status(
+                "Fitting selected grids to present-day depth...", expanded=True
+            ) as status:
+                bar = st.progress(0.0, text="Starting depth fit...")
                 manifest = prepare_batch(
                     [rows[i] for i in selected],
                     top_path,
@@ -478,6 +607,12 @@ def render_preprocessing_tab(
                     work / "batches" / uuid4().hex,
                     horizon_unit=unit,
                     positive_down=direction == "Positive depth downward",
+                    progress=lambda value, message: bar.progress(value, text=message),
+                )
+                status.update(
+                    label=f"{len(manifest['models'])} grids fitted successfully · outputs in metres",
+                    state="complete",
+                    expanded=False,
                 )
             st.session_state[state_key] = {"config": config, "manifest": manifest}
         except (ValueError, OSError, KeyError) as exc:

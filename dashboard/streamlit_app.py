@@ -1735,8 +1735,11 @@ def choose_source_grdecl_files_with_windows_explorer(
     selection_key: str,
     error_key: str,
     title: str = "Select source GRDECL file(s)",
+    filetypes: list[tuple[str, str]] | None = None,
 ) -> None:
-    """Open a native unrestricted multi-file chooser for source GRDECLs."""
+    """Open a native multi-file chooser for model or horizon inputs."""
+    st.session_state.pop(error_key, None)
+    window = None
     try:
         import tkinter as tk
         from tkinter import filedialog
@@ -1744,12 +1747,14 @@ def choose_source_grdecl_files_with_windows_explorer(
         window = tk.Tk()
         window.withdraw()
         window.attributes("-topmost", True)
-        paths = filedialog.askopenfilenames(title=title, filetypes=[("All files", "*.*")])
-        window.destroy()
+        paths = filedialog.askopenfilenames(title=title, parent=window, filetypes=filetypes or [("All files", "*.*")])
         if paths:
             st.session_state[selection_key] = list(paths)
     except Exception as exc:
         st.session_state[error_key] = f"Could not open the file chooser: {exc}"
+    finally:
+        if window is not None:
+            window.destroy()
 
 
 def copy_selected_source_grdecls_into_project(
@@ -3743,7 +3748,8 @@ if preprocessing_tab is not None:
         render_preprocessing_tab(ACTIVE_PROJECT_DATA_DIR, ACTIVE_SOURCE_GRDECL_DIR,
                                  palette_reader=read_facies_config, facies_label=facies_label,
                                  default_colour=default_facies_color,
-                                 folder_picker=choose_source_folder_with_windows_explorer)
+                                 folder_picker=choose_source_folder_with_windows_explorer,
+                                 file_picker=choose_source_grdecl_files_with_windows_explorer)
 
 if fsm_tab is not None:
     from badlands_tab import render_badlands_tab

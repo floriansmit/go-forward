@@ -1,5 +1,6 @@
 """RESQML identity, unit, ordering, horizon and batch handoff checks."""
 
+import itertools
 import json
 import sys
 import zipfile
@@ -179,7 +180,18 @@ def test_bulk_packages_install_together(package, horizons, tmp_path):
     second = package.with_name("second.epc")
     second.write_bytes(package.read_bytes())
     rows = catalogue(package) + catalogue(second)
-    manifest = prepare_batch(rows, *horizons, tmp_path / "bulk")
+    updates = []
+    manifest = prepare_batch(
+        rows,
+        *horizons,
+        tmp_path / "bulk",
+        progress=lambda value, message: updates.append((value, message)),
+    )
+    assert updates[0][0] == 0 and updates[-1][0] == 1
+    assert all(a[0] <= b[0] for a, b in itertools.pairwise(updates))
+    assert any("reading HDF" in message for _, message in updates)
+    assert manifest["models"][0]["source_depth_unit"] == "ft"
+    assert manifest["models"][0]["geometry_unit"] == "m"
     assert len(manifest["models"]) == 2
     source = tmp_path / "source"
     paths = install_batch(manifest, source)
@@ -191,10 +203,15 @@ def test_local_folder_discovers_pairs_without_copying(package):
     second = package.with_name("second.epc")
     second.write_bytes(package.read_bytes())
     before = set(package.parent.iterdir())
-    assert discover_packages(package.parent) == [
+    updates = []
+    assert discover_packages(
+        package.parent, progress=lambda value, message: updates.append((value, message))
+    ) == [
         str(package.resolve()),
         str(second.resolve()),
     ]
+    assert updates[0][0] == 0 and updates[-1][0] == 1
+    assert "2 EPC/HDF packages validated" in updates[-1][1]
     assert set(package.parent.iterdir()) == before
     (package.parent / "model.h5").unlink()
     with pytest.raises(ValueError, match="missing matching HDF"):
@@ -238,6 +255,8 @@ def test_preprocessing_workflow_fit_preview_and_install(
     monkeypatch.setattr(tkinter, "Tk", fake_window)
     picker = MagicMock(side_effect=[str(package.parent), ""])
     monkeypatch.setattr(filedialog, "askdirectory", picker)
+    horizon_picker = MagicMock(side_effect=[tuple(str(p) for p in horizons), ()])
+    monkeypatch.setattr(filedialog, "askopenfilenames", horizon_picker)
     monkeypatch.delitem(sys.modules, "grid_plot", raising=False)
     data = tmp_path / "workspace"
     project = data / ("Depth_" + suffix)
@@ -271,6 +290,20 @@ def test_preprocessing_workflow_fit_preview_and_install(
         t for t in app.text_input if t.label == "Local RESQML folder"
     ).value == str(package.parent)
     assert picker.call_args.kwargs["mustexist"]
+    next(b for b in app.button if b.label == "Browse horizon files...").click().run()
+    assert not app.exception
+    assert not next(
+        b for b in app.button if b.label == "Add selected horizons"
+    ).disabled
+    next(b for b in app.button if b.label == "Add selected horizons").click().run()
+    assert not app.exception and not app.error
+    saved = json.loads((work / "inputs.json").read_text())
+    assert saved["horizons"] == [str(p) for p in horizons]
+    assert horizon_picker.call_args.kwargs["filetypes"][0][0] == "Depth horizons"
+    next(b for b in app.button if b.label == "Browse horizon files...").click().run()
+    assert not next(
+        b for b in app.button if b.label == "Add selected horizons"
+    ).disabled
     for window in roots:
         window.destroy.assert_called_once()
     next(

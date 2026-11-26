@@ -41,7 +41,7 @@ def digest(path):
     return h.hexdigest()
 
 
-def discover_packages(folder):
+def discover_packages(folder, progress=None, catalogue_reader=None):
     """Find paired EPC packages without copying or loading their HDF arrays."""
     folder = Path(folder).expanduser().resolve()
     if not folder.is_dir():
@@ -51,8 +51,13 @@ def discover_packages(folder):
     )
     if not packages:
         raise ValueError("No EPC files found in this folder")
-    for epc in packages:
-        rows = catalogue(epc)
+    for index, epc in enumerate(packages):
+        if progress:
+            progress(
+                index / len(packages),
+                f"Checking package {index + 1}/{len(packages)}: {epc.name}",
+            )
+        rows = (catalogue_reader or catalogue)(epc)
         for row in rows:
             for proxy in (row["proxy"], *(p["proxy"] for p in row["properties"])):
                 companion = row["proxies"].get(proxy)
@@ -60,6 +65,8 @@ def discover_packages(folder):
                     raise ValueError(
                         f"{epc.name}: missing matching HDF companion; keep it alongside the EPC"
                     )
+    if progress:
+        progress(1.0, f"{len(packages)} EPC/HDF packages validated")
     return [str(p) for p in packages]
 
 
@@ -370,7 +377,14 @@ def fit_depth(nodes, top, base):
 
 
 def prepare_batch(
-    rows, top_path, base_path, output, *, horizon_unit="m", positive_down=True
+    rows,
+    top_path,
+    base_path,
+    output,
+    *,
+    horizon_unit="m",
+    positive_down=True,
+    progress=None,
 ):
     """Validate/write a complete batch in a fresh staging folder, then return manifest.
 
@@ -381,16 +395,30 @@ def prepare_batch(
     top_surface = read_horizon(top_path, horizon_unit, positive_down)
     base_surface = read_horizon(base_path, horizon_unit, positive_down)
     records = []
-    for row in rows:
+    total_steps = max(1, len(rows) * 5)
+    for index, row in enumerate(rows):
+
+        def report(step, message, model_index=index, model_name=Path(row["epc"]).name):
+            if progress:
+                progress(
+                    (model_index * 5 + step) / total_steps,
+                    f"Grid {model_index + 1}/{len(rows)} · {model_name}: {message}",
+                )
+
+        report(0, "reading HDF geometry and properties")
         nodes, props, active, metadata = read_resqml(row)
+        report(1, "sampling top and base horizons")
         top = sample_horizon(top_surface, nodes[0, ..., :2])
         base = sample_horizon(base_surface, nodes[0, ..., :2])
+        report(2, "stretching and squeezing layers")
         fitted = fit_depth(nodes, top, base)
         stem = re.sub("[^a-zA-Z0-9_-]", "_", Path(row["epc"]).stem) + "_" + row["uuid"]
         original = output / (stem + "_depositional.GRDECL")
         present = output / (stem + "_present_day.GRDECL")
+        report(3, "writing GRDECL outputs in metres")
         write_grdecl(original, nodes, props, active)
         write_grdecl(present, fitted, props, active)
+        report(4, "saving preview arrays")
         np.savez_compressed(
             output / (stem + ".npz"),
             original=nodes,
@@ -408,6 +436,9 @@ def prepare_batch(
                 "fitted": str(present),
                 "arrays": str(output / (stem + ".npz")),
                 "k_reversed": metadata["k_reversed"],
+                "source_xy_unit": row["crs"]["ProjectedUom"],
+                "source_depth_unit": row["crs"]["VerticalUom"],
+                "geometry_unit": "m",
                 "properties": list(props),
                 "thickness_range_m": [
                     float((base - top).min()),
@@ -415,6 +446,7 @@ def prepare_batch(
                 ],
             }
         )
+        report(5, "complete")
     manifest = {
         "models": records,
         "top": {"path": str(top_path), "sha256": digest(top_path)},

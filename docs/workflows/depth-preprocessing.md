@@ -18,6 +18,8 @@ It imports RESQML packages and fits their grid geometry between two depth horizo
 3. Import depth horizons as ZMAP grids (`.dat`, `.zmap`, `.grd`) or numeric XYZ/CSV
    files with three columns, no header: X, Y, Z. Choose which surface is top and
    which is base, the horizon units (metres or feet), and the Z sign convention.
+   **Browse horizon files...** opens a native multi-file picker; choose the files,
+   then click **Add selected horizons**. Their paths are registered in place.
 4. Preview each depositional grid and the selected horizons. Grid previews offer
    full geometry, cutaways and perpendicular I/J/K slices. Vertical exaggeration
    affects the view only. Source CRS units and offsets are applied automatically;
@@ -37,6 +39,17 @@ Inputs and staged batches are retained under the project's `Pre-processing`
 folder. Each successful batch has a `manifest.json` recording source identifiers,
 K reversal, properties, horizon file hashes, input units, method, thickness ranges
 and output paths. Installation is recorded separately in `installed.json`.
+
+Progress bars show package validation, metadata inspection and HDF geometry/
+property loading. Saving uploads reports the current file; depth fitting reports
+each grid's horizon sampling, deformation and output-writing stages.
+
+The inventory distinguishes **EPC source units** from **geometry working/output
+units**. An exporter can store feet even when the original simulation used metres.
+The importer follows the EPC metadata and converts feet using exactly
+`1 ft = 0.3048 m`; all geometry previews and GRDECL geometry use metres. Imported
+horizontal grid spacing is also displayed in metres as a consistency check.
+Scalar property values keep their source units and are not rescaled with geometry.
 
 ## Geometry and property handling
 

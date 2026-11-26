@@ -41,6 +41,28 @@ def digest(path):
     return h.hexdigest()
 
 
+def discover_packages(folder):
+    """Find paired EPC packages without copying or loading their HDF arrays."""
+    folder = Path(folder).expanduser().resolve()
+    if not folder.is_dir():
+        raise ValueError(f"RESQML folder not found: {folder}")
+    packages = sorted(
+        p for p in folder.iterdir() if p.is_file() and p.suffix.lower() == ".epc"
+    )
+    if not packages:
+        raise ValueError("No EPC files found in this folder")
+    for epc in packages:
+        rows = catalogue(epc)
+        for row in rows:
+            for proxy in (row["proxy"], *(p["proxy"] for p in row["properties"])):
+                companion = row["proxies"].get(proxy)
+                if not companion or not Path(companion).is_file():
+                    raise ValueError(
+                        f"{epc.name}: missing matching HDF companion; keep it alongside the EPC"
+                    )
+    return [str(p) for p in packages]
+
+
 def catalogue(epc):
     epc = Path(epc)
     with zipfile.ZipFile(epc) as z:

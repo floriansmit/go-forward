@@ -29,6 +29,7 @@ def main() -> int:
         "true",
         "--server.port",
         "8501",
+        "--server.maxUploadSize=2050",
     ]
     try:
         return subprocess.call(command, cwd=ROOT)

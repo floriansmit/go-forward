@@ -56,6 +56,7 @@ def serve(root: Path, port: str) -> int:
         "streamlit", "run", str(root / "dashboard" / "streamlit_app.py"),
         "--server.address=127.0.0.1", f"--server.port={port}",
         "--server.headless=true", "--server.fileWatcherType=none",
+        "--server.maxUploadSize=2050",
         "--browser.gatherUsageStats=false", "--global.developmentMode=false",
     ]
     return cli.main()

@@ -1,0 +1,4 @@
+[server]
+# The RESQML selector accepts 2048 MB per file. Leave room for the
+# multipart request headers, which count toward the HTTP body limit.
+maxUploadSize = 2050

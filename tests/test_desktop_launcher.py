@@ -49,3 +49,12 @@ def test_dispatch_preserves_script_arguments(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(launcher.sys, "path", list(launcher.sys.path))
     assert launcher.dispatch_script(tmp_path, [str(script), "path with spaces"]) == 0
     assert capsys.readouterr().out.strip() == "path with spaces"
+
+
+def test_desktop_server_allows_large_resqml_uploads(tmp_path, monkeypatch):
+    from streamlit.web import cli
+    monkeypatch.setattr(cli, 'main', lambda: 0)
+    monkeypatch.setattr(launcher.sys, 'argv', [])
+    assert launcher.serve(tmp_path, '8501') == 0
+    limit = next(arg for arg in launcher.sys.argv if arg.startswith('--server.maxUploadSize='))
+    assert int(limit.split('=')[1]) > 2048  # Includes multipart header room.

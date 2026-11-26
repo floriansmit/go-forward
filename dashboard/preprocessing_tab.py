@@ -13,6 +13,7 @@ import plotly.graph_objects as go
 import streamlit as st
 from depth_preprocessing import (
     catalogue,
+    discover_packages,
     grid_from_nodes,
     install_batch,
     prepare_batch,
@@ -195,6 +196,34 @@ def render_preprocessing_tab(
     with st.expander(
         "Import RESQML packages and horizons", expanded=not registry["epc"]
     ):
+        st.caption(
+            "For large local batches, load a folder to read the files in place. Browser uploads support up to 2 GB per RESQML file."
+        )
+        folder = st.text_input(
+            "Local RESQML folder",
+            key=prefix + "folder",
+            help="Loads EPC packages and their matching HDF companions directly from this folder, without uploading or copying them.",
+        )
+        if st.button(
+            "Load RESQML folder",
+            key=prefix + "load_folder",
+            disabled=not folder.strip(),
+        ):
+            try:
+                packages_in_folder = discover_packages(folder.strip().strip('"'))
+                added = [p for p in packages_in_folder if p not in registry["epc"]]
+                registry["epc"].extend(added)
+                registry_path.write_text(
+                    json.dumps(registry, indent=2), encoding="utf-8"
+                )
+                st.session_state[prefix + "folder_notice"] = (
+                    f"{len(added)} RESQML packages added. HDF files are read in place."
+                )
+                st.rerun(scope="fragment")
+            except (ValueError, OSError, KeyError, BadZipFile) as exc:
+                st.error(str(exc))
+        if st.session_state.get(prefix + "folder_notice"):
+            st.success(st.session_state[prefix + "folder_notice"])
         packages = st.file_uploader(
             "RESQML files (.epc plus matching .h5/.hdf5)",
             type=["epc", "h5", "hdf5"],

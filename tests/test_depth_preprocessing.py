@@ -11,6 +11,7 @@ import numpy as np
 import pytest
 from depth_preprocessing import (
     catalogue,
+    discover_packages,
     fit_depth,
     install_batch,
     prepare_batch,
@@ -183,6 +184,20 @@ def test_bulk_packages_install_together(package, horizons, tmp_path):
     paths = install_batch(manifest, source)
     assert len(paths) == 2
     assert len(list(source.glob("*.GRDECL"))) == 2
+
+
+def test_local_folder_discovers_pairs_without_copying(package):
+    second = package.with_name("second.epc")
+    second.write_bytes(package.read_bytes())
+    before = set(package.parent.iterdir())
+    assert discover_packages(package.parent) == [
+        str(package.resolve()),
+        str(second.resolve()),
+    ]
+    assert set(package.parent.iterdir()) == before
+    (package.parent / "model.h5").unlink()
+    with pytest.raises(ValueError, match="missing matching HDF"):
+        discover_packages(package.parent)
 
 
 def test_invalid_targets_inclined_and_pinched_layers(package):

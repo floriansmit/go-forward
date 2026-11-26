@@ -7,6 +7,10 @@ It imports RESQML packages and fits their grid geometry between two depth horizo
    then save the uploaded files. Multiple packages can be loaded together. On the
    desktop, local file paths can be added instead of uploading large HDF files.
    Referenced HDF companions must be alongside their EPC files.
+   Browser uploads allow 2 GB per RESQML file. The server limit includes extra
+   room for HTTP multipart headers. For large local batches, enter a **Local
+   RESQML folder** and choose **Load RESQML folder**: all paired EPC/HDF packages
+   in that folder are registered without uploading or copying their HDF arrays.
 2. Select the grids to process. The fullest grid in each package is selected by
    default; other time snapshots or realizations can be added. Dimensions and
    declared units are shown for every selected grid.

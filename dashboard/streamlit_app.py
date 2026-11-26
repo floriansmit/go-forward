@@ -1452,10 +1452,11 @@ def fab_fracture_viewer(fab_files: list[Path], key_prefix: str) -> None:
             "yaxis_title": "Y (m)",
             "zaxis_title": "Z (m)",
             "aspectmode": "data",
-            "camera": {"projection": {"type": "orthographic"}},
+            "camera": {"projection": {"type": "perspective"}},
         },
     )
-    st.plotly_chart(figure, width="stretch", key=f"{key_prefix}_fab_chart")
+    from grid_plot import grid_plot
+    grid_plot(figure, key=f"{key_prefix}_fab_chart", revision=f"{fab_file}:{fab_file.stat().st_mtime_ns}")
 
 
 def valid_project_name(name: str) -> bool:
@@ -2361,7 +2362,8 @@ def plot_3d_points(
             }],
         },
     )
-    st.plotly_chart(fig, width="stretch", key=key)
+    from grid_plot import grid_plot
+    grid_plot(fig, key=key, revision=f"{key}_camera")
 
 
 def slice_depth_band_below_top(df: pd.DataFrame, depth_below_top_m: float, half_thickness_m: float) -> pd.DataFrame:

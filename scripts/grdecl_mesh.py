@@ -268,7 +268,7 @@ def mesh_figure(
         normal = np.array([tangent[1], -tangent[0], 0.0])
         normal /= max(np.linalg.norm(normal), 1e-12)
         scene["camera"] = {
-            "projection": {"type": "orthographic"},
+            "projection": {"type": "perspective"},
             "eye": dict(zip(("x", "y", "z"), normal * 1.2)),
             "up": {"x": 0, "y": 0, "z": 1},
         }
@@ -278,7 +278,7 @@ def mesh_figure(
         scene["yaxis"]["visible"] = not scene["xaxis"]["visible"]
     elif section_axis == "K":
         scene["camera"] = {
-            "projection": {"type": "orthographic"},
+            "projection": {"type": "perspective"},
             "eye": {"x": 0, "y": 0, "z": 2.2},
             "up": {"x": 0, "y": 1, "z": 0},
         }

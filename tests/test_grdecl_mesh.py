@@ -109,7 +109,7 @@ def test_section_camera_perpendicular_to_rotated_grid(mini_grdecl_path):
         )
         assert abs(np.dot(normal, tangent[:2])) < 1e-8
         assert eye.z == 0
-        assert fig.layout.scene.camera.projection.type == "orthographic"
+        assert fig.layout.scene.camera.projection.type == "perspective"
 
 
 def test_dashboard_cells_default_and_controls(tmp_path, mini_grdecl_path, monkeypatch):

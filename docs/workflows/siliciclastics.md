@@ -63,6 +63,13 @@ to metres when GRIDUNIT is absent. Its cached geometry reloads when the file's
 size or modification time changes. Camera orientation is retained while changing
 filters and slices within a view.
 
+All 3D grid, horizon, comparison, point-cloud and fracture viewers share the
+GeoDecision-style controls: **left-drag orbit**, **middle-drag pan**, and **wheel
+zoom**. **Reset camera** restores the starting view; **Top** and **Front** provide
+view presets. Three-dimensional viewers use perspective without a projection
+toggle. Plan-view maps retain their top-down view and left-drag panning. Each
+viewer retains its own camera while properties or displayed cells change.
+
 ---
 
 ## 2. Diagenesis Modelling Approaches (T>Map)

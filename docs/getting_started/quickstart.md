@@ -2,6 +2,10 @@
 
 This guide walks through setting up the Python environment using `uv`, recreating demonstration outputs, and launching the Streamlit dashboard.
 
+MVP, Siliciclastics and Carbonates projects begin with the
+[Pre-processing tab](../workflows/depth-preprocessing.md) for bulk RESQML import,
+horizon previews and fitting grids to present-day depth.
+
 ---
 
 ## 1. Environment Setup with `uv`

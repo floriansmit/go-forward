@@ -2,6 +2,9 @@
 
 The carbonates profile addresses complex biogenic reef frameworks, platform grainstones, and lagoonal wackestone-mudstone successions.
 
+Start with [Pre-processing](depth-preprocessing.md) to import RESQML packages and
+fit depositional grids between selected present-day top and base horizons.
+
 ```mermaid
 graph TD
     A["1. Carbonate FSM<br/>(Reef crest, flank, lagoon, basinal marl)"] --> B["2. Reactive Diagenesis / Mineralogy<br/>(DionisosFlow direct / PHREEQC / GOLEM)"]

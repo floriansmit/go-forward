@@ -3468,7 +3468,7 @@ def geomechanics_facies_editor(rows: list[dict], classification_label: str = "Fa
     )
 
 
-def build_workflow_tabs(profile: str) -> tuple[list[object], object | None, object | None, object | None]:
+def build_workflow_tabs(profile: str) -> tuple[list[object], object | None, object | None, object | None, object | None]:
     """Return the six existing workflow containers plus profile-only tabs.
 
     The hidden containers retain the mature MVP controls for reuse by the
@@ -3502,8 +3502,20 @@ def build_workflow_tabs(profile: str) -> tuple[list[object], object | None, obje
         # review containers, so both tab2 and tab3 write into one visible tab.
         mapping = [0, 1, 1, 2, 3, 4]
 
+    preprocessing_tab = None
+    if profile in {"MVP", "Siliciclastics", "Carbonates"}:
+        labels.insert(0, "Pre-processing")
+        mapping = [index + 1 for index in mapping]
+        if profile in {"Carbonates"}:
+            inspection_index += 1
+        if profile in {"Siliciclastics", "Carbonates"}:
+            placeholder_index += 1
+        if hidden_from is not None:
+            hidden_from += 1
     with st.container(key="workflow-tabs-shell"):
         containers = st.tabs(labels)
+    if profile in {"MVP", "Siliciclastics", "Carbonates"}:
+        preprocessing_tab = containers[0]
     if hidden_from is not None:
         st.markdown(
             f"""<style>
@@ -3516,8 +3528,8 @@ def build_workflow_tabs(profile: str) -> tuple[list[object], object | None, obje
     if profile in {"Siliciclastics", "Carbonates"}:
         placeholder_tab = containers[placeholder_index]
     if profile == "Siliciclastics":
-        fsm_tab = containers[0]
-    return [containers[index] for index in mapping], inspection_tab, placeholder_tab, fsm_tab
+        fsm_tab = containers[1]
+    return [containers[index] for index in mapping], inspection_tab, placeholder_tab, fsm_tab, preprocessing_tab
 
 
 def classification_property_for_profile(grdecl: Path, profile: str) -> str | None:
@@ -3710,8 +3722,17 @@ ACTIVE_PROJECT_DATA_DIR = DATA_ROOT / ACTIVE_PROJECT_NAME
 ACTIVE_SOURCE_GRDECL_DIR = ACTIVE_PROJECT_DATA_DIR / ORIGINAL_GRDECL_FOLDER
 ACTIVE_APPROACHES = approaches_for_project(ACTIVE_PROJECT_DATA_DIR, active_profile, ACTIVE_SOURCE_GRDECL_DIR)
 
-workflow_tabs, inspection_tab, workflow_placeholder_tab, fsm_tab = build_workflow_tabs(active_profile)
+workflow_tabs, inspection_tab, workflow_placeholder_tab, fsm_tab, preprocessing_tab = build_workflow_tabs(active_profile)
 tab1, tab2, tab3, tab4, tab5, tab6 = workflow_tabs
+
+if preprocessing_tab is not None:
+    from preprocessing_tab import render_preprocessing_tab
+
+    st.session_state["active_facies_config"] = str(ACTIVE_SOURCE_GRDECL_DIR / "facies_config.json")
+    with preprocessing_tab:
+        render_preprocessing_tab(ACTIVE_PROJECT_DATA_DIR, ACTIVE_SOURCE_GRDECL_DIR,
+                                 palette_reader=read_facies_config, facies_label=facies_label,
+                                 default_colour=default_facies_color)
 
 if fsm_tab is not None:
     from badlands_tab import render_badlands_tab

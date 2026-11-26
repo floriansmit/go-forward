@@ -1,0 +1,521 @@
+"""Bulk depositional-grid import, horizon previews and present-day handoff."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from uuid import uuid4
+from zipfile import BadZipFile
+
+import numpy as np
+import pandas as pd
+import plotly.graph_objects as go
+import streamlit as st
+from depth_preprocessing import (
+    catalogue,
+    grid_from_nodes,
+    install_batch,
+    prepare_batch,
+    read_horizon,
+    read_resqml,
+)
+from grdecl_mesh import mesh_figure
+
+
+@st.cache_data(max_entries=4, show_spinner=False)
+def cached_catalogue(path, mtime, size):
+    return catalogue(path)
+
+
+@st.cache_data(max_entries=2, show_spinner=False)
+def cached_source(row_json, signatures):
+    return read_resqml(json.loads(row_json))
+
+
+def source_arrays(row):
+    files = [Path(row["epc"]), *(Path(p) for p in row["proxies"].values())]
+    signatures = tuple((str(p), p.stat().st_mtime_ns, p.stat().st_size) for p in files)
+    return cached_source(json.dumps(row, sort_keys=True), signatures)
+
+
+def save_uploads(files, folder):
+    folder.mkdir(parents=True, exist_ok=False)
+    result = []
+    for f in files:
+        path = folder / Path(f.name).name
+        with path.open("xb") as target:
+            target.write(f.getbuffer())
+        result.append(str(path))
+    return result
+
+
+def plot_horizons(top, base, key, ve=20.0):
+    from grid_plot import grid_plot
+
+    fig = go.Figure()
+    for surface, name, colour in [(top, "Top", "#38a6c6"), (base, "Base", "#dd9744")]:
+        if surface["shape"]:
+            fig.add_trace(
+                go.Surface(
+                    x=surface["x"],
+                    y=surface["y"],
+                    z=-surface["z"],
+                    name=name,
+                    colorscale=[[0, colour], [1, colour]],
+                    showscale=False,
+                    opacity=0.8,
+                    showlegend=True,
+                    connectgaps=False,
+                    hovertemplate=name
+                    + "<br>X: %{x:.1f}<br>Y: %{y:.1f}<br>Depth: %{customdata:.1f} m<extra></extra>",
+                    customdata=surface["z"],
+                )
+            )
+        else:
+            from scipy.spatial import Delaunay
+
+            xy = np.column_stack((surface["x"], surface["y"]))
+            triangles = Delaunay(xy).simplices
+            fig.add_trace(
+                go.Mesh3d(
+                    x=xy[:, 0],
+                    y=xy[:, 1],
+                    z=-surface["z"],
+                    i=triangles[:, 0],
+                    j=triangles[:, 1],
+                    k=triangles[:, 2],
+                    name=name,
+                    color=colour,
+                    opacity=0.8,
+                    showlegend=True,
+                )
+            )
+    fig.update_layout(
+        height=650,
+        scene={
+            "aspectmode": "data",
+            "xaxis_title": "X (m)",
+            "yaxis_title": "Y (m)",
+            "zaxis_title": "Z (m; depth = −Z)",
+        },
+        margin={"l": 0, "r": 0, "t": 20, "b": 50},
+    )
+    coordinates = np.concatenate(
+        [
+            np.column_stack((s["x"].ravel(), s["y"].ravel(), s["z"].ravel()))
+            for s in (top, base)
+        ]
+    )
+    span = np.nanmax(coordinates, axis=0) - np.nanmin(coordinates, axis=0)
+    aspect = np.maximum(span, 1e-6) * [1, 1, ve]
+    aspect /= aspect.max()
+    fig.update_layout(
+        scene={
+            "aspectmode": "manual",
+            "aspectratio": dict(zip(("x", "y", "z"), aspect)),
+        }
+    )
+    grid_plot(fig, key=key, revision=key)
+
+
+def grid_preview(
+    nodes,
+    props,
+    active,
+    key,
+    palette_reader,
+    facies_label,
+    default_colour,
+    *,
+    mode="Full grid",
+    ve=20.0,
+    layer=1,
+):
+    from grid_plot import grid_plot
+
+    grid = grid_from_nodes(nodes, active)
+    property_key = next((k for k in props if "FACIES" in k), next(iter(props), None))
+    values = (
+        props[property_key].astype(float).copy()
+        if property_key
+        else np.zeros(active.shape)
+    )
+    values[np.isin(values, [-999.0, -77777.0, 2147483646.0])] = np.nan
+    palette = None
+    labels = {}
+    if property_key and "FACIES" in property_key:
+        codes = np.unique(values[np.isfinite(values)]).astype(int)
+        saved = palette_reader()
+        palette = {
+            int(c): saved.get(int(c), default_colour(i)) for i, c in enumerate(codes)
+        }
+        labels = {int(c): facies_label(int(c)) for c in codes}
+    k, j, i = np.indices(active.shape)
+    visible = active.copy()
+    axis = None
+    if mode == "Cutaway":
+        visible &= ~(
+            (i < max(1, active.shape[2] // 2)) & (j < max(1, active.shape[1] // 2))
+        )
+    elif mode in ("I layer", "J layer", "K layer"):
+        axis = mode[0]
+        visible &= {"I": i, "J": j, "K": k}[axis] == layer - 1
+    fig, _, _ = mesh_figure(
+        grid,
+        values,
+        visible=visible,
+        palette=palette,
+        labels=labels,
+        exaggeration=ve,
+        section_axis=axis,
+        revision=key + mode,
+        title=property_key or "Geometry",
+    )
+    grid_plot(fig, key=key, revision=key + mode)
+
+
+@st.fragment
+def render_preprocessing_tab(
+    project, source_dir, *, palette_reader, facies_label, default_colour
+):
+    work = Path(project) / "Pre-processing"
+    work.mkdir(parents=True, exist_ok=True)
+    Path(source_dir).mkdir(parents=True, exist_ok=True)
+    registry_path = work / "inputs.json"
+    registry = (
+        json.loads(registry_path.read_text(encoding="utf-8"))
+        if registry_path.exists()
+        else {"epc": [], "horizons": []}
+    )
+    prefix = f"pre::{Path(project).name}::"
+    st.subheader("Pre-processing · present-day depth")
+    st.caption(
+        "Import paired RESQML EPC/HDF files, select top and base horizons, then stretch or squeeze the depositional layers to present-day depth. Facies and scalar properties are preserved."
+    )
+    with st.expander(
+        "Import RESQML packages and horizons", expanded=not registry["epc"]
+    ):
+        packages = st.file_uploader(
+            "RESQML files (.epc plus matching .h5/.hdf5)",
+            type=["epc", "h5", "hdf5"],
+            accept_multiple_files=True,
+            max_upload_size=2048,
+            key=prefix + "packages",
+        )
+        if st.button(
+            "Save uploaded RESQML files",
+            disabled=not packages,
+            key=prefix + "save_packages",
+        ):
+            try:
+                paths = save_uploads(packages, work / "inputs" / uuid4().hex)
+                registry["epc"] += [
+                    p for p in paths if Path(p).suffix.lower() == ".epc"
+                ]
+                registry_path.write_text(
+                    json.dumps(registry, indent=2), encoding="utf-8"
+                )
+                st.rerun(scope="fragment")
+            except (ValueError, OSError) as exc:
+                st.error(str(exc))
+        horizons = st.file_uploader(
+            "Depth horizons (ZMAP .dat/.zmap/.grd or numeric XYZ/CSV)",
+            type=["dat", "zmap", "grd", "xyz", "csv", "txt"],
+            accept_multiple_files=True,
+            key=prefix + "horizons",
+        )
+        if st.button(
+            "Save uploaded horizons",
+            disabled=not horizons,
+            key=prefix + "save_horizons",
+        ):
+            registry["horizons"] += save_uploads(
+                horizons, work / "horizons" / uuid4().hex
+            )
+            registry_path.write_text(json.dumps(registry, indent=2), encoding="utf-8")
+            st.rerun(scope="fragment")
+        local = st.text_area(
+            "Or add local EPC and horizon paths (one file per line)",
+            key=prefix + "local",
+            help="Matching HDF companions stay alongside each EPC. Files are read in place.",
+        )
+        if st.button(
+            "Add local files", key=prefix + "add_local", disabled=not local.strip()
+        ):
+            paths = [
+                Path(p.strip().strip('"')).resolve()
+                for p in local.splitlines()
+                if p.strip()
+            ]
+            missing = [str(p) for p in paths if not p.is_file()]
+            if missing:
+                st.error("Files not found: " + ", ".join(missing))
+            else:
+                for p in paths:
+                    kind = "epc" if p.suffix.lower() == ".epc" else "horizons"
+                    if str(p) not in registry[kind]:
+                        registry[kind].append(str(p))
+                registry_path.write_text(
+                    json.dumps(registry, indent=2), encoding="utf-8"
+                )
+                st.rerun(scope="fragment")
+    rows = []
+    defaults = []
+    for filename in registry["epc"]:
+        try:
+            p = Path(filename)
+            stamp = p.stat()
+            group = cached_catalogue(str(p), stamp.st_mtime_ns, stamp.st_size)
+            defaults.append(len(rows) + len(group) - 1)
+            rows.extend(group)
+        except (ValueError, OSError, KeyError, BadZipFile) as exc:
+            st.error(f"{Path(filename).name}: {exc}")
+    if not rows:
+        st.info("Add one or more EPC packages with their HDF companions to begin.")
+        return
+    selected = st.multiselect(
+        "Grids to fit",
+        range(len(rows)),
+        default=defaults,
+        format_func=lambda i: (
+            f"{Path(rows[i]['epc']).name} · {rows[i]['title']} · {rows[i]['shape'][2]} × {rows[i]['shape'][1]} × {rows[i]['shape'][0]}"
+        ),
+        key=prefix + "models",
+    )
+    st.caption(
+        "The fullest grid in each package is selected initially. Select additional snapshots or realizations to process them together."
+    )
+    st.dataframe(
+        pd.DataFrame(
+            [
+                {
+                    "Package": Path(rows[i]["epc"]).name,
+                    "Grid": rows[i]["title"],
+                    "I": rows[i]["shape"][2],
+                    "J": rows[i]["shape"][1],
+                    "K": rows[i]["shape"][0],
+                    "Source XY units": rows[i]["crs"]["ProjectedUom"],
+                    "Source depth units": rows[i]["crs"]["VerticalUom"],
+                }
+                for i in selected
+            ]
+        ),
+        hide_index=True,
+        width="stretch",
+    )
+    if not selected:
+        return
+    preview_index = st.selectbox(
+        "Grid to preview",
+        selected,
+        format_func=lambda i: rows[i]["title"],
+        key=prefix + "preview_model",
+    )
+    mode = st.selectbox(
+        "Preview display",
+        ["Full grid", "Cutaway", "I layer", "J layer", "K layer"],
+        key=prefix + "preview_mode",
+    )
+    ve = st.slider(
+        "Preview vertical exaggeration",
+        1.0,
+        100.0,
+        20.0,
+        1.0,
+        key=prefix + "preview_ve",
+    )
+    layer = 1
+    if mode.endswith("layer"):
+        maximum = rows[preview_index]["shape"][{"I": 2, "J": 1, "K": 0}[mode[0]]]
+        if maximum > 1:
+            layer = st.slider(
+                "Preview layer",
+                1,
+                maximum,
+                max(1, maximum // 2),
+                key=prefix + "preview_layer",
+            )
+    try:
+        nodes, props, active, _ = source_arrays(rows[preview_index])
+        with st.expander("Preview depositional grid", expanded=True):
+            grid_preview(
+                nodes,
+                props,
+                active,
+                prefix + "source:" + rows[preview_index]["uuid"],
+                palette_reader,
+                facies_label,
+                default_colour,
+                mode=mode,
+                ve=ve,
+                layer=layer,
+            )
+    except (ValueError, OSError, KeyError) as exc:
+        st.error(f"Source preview: {exc}")
+        return
+    if not registry["horizons"]:
+        st.info("Import at least two depth horizons to fit this grid.")
+        return
+    top_path = st.selectbox(
+        "Present-day top horizon",
+        registry["horizons"],
+        format_func=lambda p: Path(p).name,
+        key=prefix + "top",
+    )
+    base_path = st.selectbox(
+        "Present-day base horizon",
+        registry["horizons"],
+        index=min(1, len(registry["horizons"]) - 1),
+        format_func=lambda p: Path(p).name,
+        key=prefix + "base",
+    )
+    unit = st.selectbox(
+        "Horizon coordinate and depth units", ["m", "ft"], key=prefix + "unit"
+    )
+    direction = st.selectbox(
+        "Horizon Z convention",
+        ["Positive depth downward", "Elevation positive upward"],
+        key=prefix + "direction",
+    )
+    st.caption(
+        "RESQML CRS units and offsets are applied automatically. Horizons and grids must share the same projected map CRS and depth datum. This operation does not reproject coordinates."
+    )
+    top = base = None
+    try:
+        top = read_horizon(top_path, unit, direction == "Positive depth downward")
+        base = read_horizon(base_path, unit, direction == "Positive depth downward")
+        with st.expander("Preview top and base horizons"):
+            if st.checkbox("Show horizon surfaces", key=prefix + "show_horizons"):
+                plot_horizons(
+                    top,
+                    base,
+                    prefix + "horizon_plot:" + top_path + base_path + unit + direction,
+                    ve=ve,
+                )
+    except (ValueError, OSError) as exc:
+        st.error(f"Horizon preview: {exc}")
+    inputs = {top_path, base_path}
+    for i in selected:
+        inputs.add(rows[i]["epc"])
+        inputs.update(rows[i]["proxies"].values())
+    signatures = [
+        (p, Path(p).stat().st_mtime_ns, Path(p).stat().st_size)
+        if Path(p).is_file()
+        else (p, None, None)
+        for p in sorted(inputs)
+    ]
+    config = json.dumps(
+        {
+            "rows": [rows[i] for i in selected],
+            "top": top_path,
+            "base": base_path,
+            "unit": unit,
+            "direction": direction,
+            "signatures": signatures,
+        },
+        sort_keys=True,
+    )
+    state_key = prefix + "prepared"
+    if st.button(
+        "Fit selected grids and preview",
+        key=prefix + "fit",
+        disabled=top is None or base is None or top_path == base_path,
+        type="primary",
+    ):
+        st.session_state.pop(state_key, None)
+        try:
+            with st.spinner("Fitting all selected grids to present-day depth…"):
+                manifest = prepare_batch(
+                    [rows[i] for i in selected],
+                    top_path,
+                    base_path,
+                    work / "batches" / uuid4().hex,
+                    horizon_unit=unit,
+                    positive_down=direction == "Positive depth downward",
+                )
+            st.session_state[state_key] = {"config": config, "manifest": manifest}
+        except (ValueError, OSError, KeyError) as exc:
+            st.error(f"Batch was not installed: {exc}")
+    prepared = st.session_state.get(state_key)
+    if not prepared:
+        return
+    if prepared["config"] != config:
+        st.info("Inputs changed. Fit the selected grids again before installing them.")
+        return
+    manifest = prepared["manifest"]
+    record = next(
+        r
+        for r in manifest["models"]
+        if r["source_uuid"] == rows[preview_index]["uuid"]
+        and r["source_epc"] == rows[preview_index]["epc"]
+    )
+    with np.load(record["arrays"], allow_pickle=False) as a:
+        shifted = a["fitted"]
+    st.subheader("Depositional and present-day comparison")
+    left, right = st.columns(2)
+    with left:
+        st.write("Depositional")
+        grid_preview(
+            nodes,
+            props,
+            active,
+            prefix + "before:" + record["source_uuid"],
+            palette_reader,
+            facies_label,
+            default_colour,
+            mode=mode,
+            ve=ve,
+            layer=layer,
+        )
+    with right:
+        st.write("Present-day depth")
+        grid_preview(
+            shifted,
+            props,
+            active,
+            prefix + "after:" + record["source_uuid"],
+            palette_reader,
+            facies_label,
+            default_colour,
+            mode=mode,
+            ve=ve,
+            layer=layer,
+        )
+    st.dataframe(
+        pd.DataFrame(
+            [
+                {
+                    "Grid": r["title"],
+                    "Minimum thickness (m)": r["thickness_range_m"][0],
+                    "Maximum thickness (m)": r["thickness_range_m"][1],
+                }
+                for r in manifest["models"]
+            ]
+        ),
+        hide_index=True,
+    )
+    st.caption(
+        "The fit preserves each layer’s fractional depth, including local pinchouts. It is a geometric transformation; porosity and other properties are not recalculated."
+    )
+    if st.button(
+        "Use present-day grids in workflow",
+        key=prefix + "install",
+        disabled=prepared.get("installed", False),
+    ):
+        try:
+            installed = install_batch(manifest, source_dir)
+            prepared["installed"] = True
+            prepared["installed_paths"] = installed
+            (Path(record["fitted"]).parent / "installed.json").write_text(
+                json.dumps(installed, indent=2), encoding="utf-8"
+            )
+            st.success(
+                f"{len(installed)} present-day grids added to the project source folder. They are now available in the workflow model selectors."
+            )
+            st.rerun(scope="app")
+        except (ValueError, OSError) as exc:
+            st.error(str(exc))
+    if prepared.get("installed"):
+        st.success(
+            f"{len(prepared['installed_paths'])} present-day grids are available in the workflow. Original input files were preserved."
+        )

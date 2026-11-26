@@ -42,7 +42,8 @@ def test_profile_navigation(dashboard_workspace, profile, suffix, first_tab):
     dashboard_workspace(profile, suffix)
     app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "dashboard" / "streamlit_app.py"), default_timeout=60).run()
     assert not app.exception
-    assert app.tabs[0].label == first_tab
+    assert app.tabs[0].label == ("Pre-processing" if profile != "Crystalline rocks" else first_tab)
+    assert first_tab in [t.label for t in app.tabs]
     if profile != "Siliciclastics":
         assert "FSM · pyBadlands" not in [t.label for t in app.tabs]
 

@@ -120,6 +120,7 @@ def render_grid_viewer(
 
             k, j, i = np.indices(grid.shape)
             exaggeration = 1.0
+            section_axis = None
             if view == "Map viewer":
                 selected = layer("K", nk)
                 visible &= k == selected - 1
@@ -127,6 +128,7 @@ def render_grid_viewer(
                 axis = st.selectbox(
                     "Cell section", ["I", "J", "K"], key=f"{key}_mesh_section_axis"
                 )
+                section_axis = axis
                 axis_values, maximum = {"I": (i, ni), "J": (j, nj), "K": (k, nk)}[axis]
                 visible &= axis_values == layer(axis, maximum, max(1, maximum // 2)) - 1
                 exaggeration = st.slider(
@@ -147,6 +149,7 @@ def render_grid_viewer(
                     visible &= ~((i < cut_i) & (j < cut_j))
                 elif mode != "Full model":
                     axis = mode[0]
+                    section_axis = axis
                     axis_values, maximum = {"I": (i, ni), "J": (j, nj), "K": (k, nk)}[
                         axis
                     ]
@@ -167,8 +170,9 @@ def render_grid_viewer(
             logarithmic="perm" in property_key.lower(),
             exaggeration=exaggeration,
             top_only=view == "Map viewer",
-            revision=f"{path}:{stamp.st_mtime_ns}:{view}",
+            revision=f"{path}:{stamp.st_mtime_ns}:{view}:{section_axis}",
             title=property_key,
+            section_axis=section_axis,
         )
         if not faces:
             st.info("No active cells with valid values match the current selection.")
@@ -176,7 +180,9 @@ def render_grid_viewer(
         from grid_plot import grid_plot
 
         grid_plot(
-            fig, key=f"{key}_grid_mesh", revision=f"{path}:{stamp.st_mtime_ns}:{view}"
+            fig,
+            key=f"{key}_grid_mesh",
+            revision=f"{path}:{stamp.st_mtime_ns}:{view}:{section_axis}",
         )
         st.caption(
             f"{ni} × {nj} × {nk} grid · {count:,} selected active cells · {faces:,} exposed faces. "

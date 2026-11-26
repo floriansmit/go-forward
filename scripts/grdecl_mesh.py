@@ -170,6 +170,7 @@ def mesh_figure(
     top_only=False,
     revision="grid",
     title="Grid cells",
+    section_axis=None,
 ):
     quads, ids, count = surface_mesh(grid, values, visible, top_only)
     fig = go.Figure()
@@ -248,6 +249,39 @@ def mesh_figure(
         "camera": {"eye": {"x": 1.1, "y": -1.35, "z": 0.7}},
         "uirevision": revision,
     }
+    if section_axis in ("I", "J"):
+        # An I section spans J and K; look along its horizontal normal,
+        # including when the grid is rotated in map coordinates.
+        c = grid.corners.mean(axis=-2)
+        if section_axis == "I":
+            tangent = (c[:, -1] - c[:, 0]).mean(axis=(0, 1))
+            if grid.shape[1] == 1:
+                tangent = (grid.corners[..., 2, :] - grid.corners[..., 0, :]).mean(
+                    axis=(0, 1, 2)
+                )
+        else:
+            tangent = (c[:, :, -1] - c[:, :, 0]).mean(axis=(0, 1))
+            if grid.shape[2] == 1:
+                tangent = (grid.corners[..., 1, :] - grid.corners[..., 0, :]).mean(
+                    axis=(0, 1, 2)
+                )
+        normal = np.array([tangent[1], -tangent[0], 0.0])
+        normal /= max(np.linalg.norm(normal), 1e-12)
+        scene["camera"] = {
+            "projection": {"type": "orthographic"},
+            "eye": dict(zip(("x", "y", "z"), normal * 1.2)),
+            "up": {"x": 0, "y": 0, "z": 1},
+        }
+        # Both map axes collapse onto the same line in a perpendicular section.
+        # Keep the dominant horizontal coordinate to avoid overlapping labels.
+        scene["xaxis"]["visible"] = bool(abs(tangent[0]) >= abs(tangent[1]))
+        scene["yaxis"]["visible"] = not scene["xaxis"]["visible"]
+    elif section_axis == "K":
+        scene["camera"] = {
+            "projection": {"type": "orthographic"},
+            "eye": {"x": 0, "y": 0, "z": 2.2},
+            "up": {"x": 0, "y": 1, "z": 0},
+        }
     if top_only:
         scene.update(
             camera={

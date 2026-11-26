@@ -90,6 +90,28 @@ def test_continuous_values_constant_per_triangle_and_camera(mini_grdecl_path):
     assert fig.layout.scene.camera.projection.type == "orthographic"
 
 
+def test_section_camera_perpendicular_to_rotated_grid(mini_grdecl_path):
+    grid = load_grid(mini_grdecl_path)
+    angle = np.radians(32)
+    rotation = np.array(
+        [[np.cos(angle), -np.sin(angle)], [np.sin(angle), np.cos(angle)]]
+    )
+    grid.corners[..., :2] = grid.corners[..., :2] @ rotation.T
+    centres = grid.corners.mean(axis=-2)
+    for axis in ("I", "J"):
+        fig, _, _ = mesh_figure(grid, np.ones(grid.shape), section_axis=axis)
+        eye = fig.layout.scene.camera.eye
+        normal = np.array([eye.x, eye.y])
+        tangent = (
+            (centres[:, -1] - centres[:, 0]).mean(axis=(0, 1))
+            if axis == "I"
+            else (centres[:, :, -1] - centres[:, :, 0]).mean(axis=(0, 1))
+        )
+        assert abs(np.dot(normal, tangent[:2])) < 1e-8
+        assert eye.z == 0
+        assert fig.layout.scene.camera.projection.type == "orthographic"
+
+
 def test_dashboard_cells_default_and_controls(tmp_path, mini_grdecl_path, monkeypatch):
     # AppTest creates a fresh component registry per simulated runtime; Python
     # imports from preceding AppTests can still reference the previous registry.

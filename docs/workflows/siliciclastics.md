@@ -2,6 +2,9 @@
 
 The siliciclastics workflow models the evolution of clastic reservoirs from depositional basin filling through diagenesis to tectonic fracturing.
 
+Start with [Pre-processing](depth-preprocessing.md) to bulk-import RESQML grids,
+preview top/base horizons and fit depositional layers to present-day depths.
+
 ```mermaid
 graph TD
     A["1. Stratigraphic Forward Modelling<br/>(DionisosFlow or Badlands GRDECL)"] --> B["2. 3D Point Set Construction<br/>(Choose: Best-fit / Union / Control / Uber)"]

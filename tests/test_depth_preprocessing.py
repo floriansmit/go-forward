@@ -1,0 +1,248 @@
+"""RESQML identity, unit, ordering, horizon and batch handoff checks."""
+
+import json
+import sys
+import zipfile
+from pathlib import Path
+from xml.etree import ElementTree as ET
+
+import h5py
+import numpy as np
+import pytest
+from depth_preprocessing import (
+    catalogue,
+    fit_depth,
+    install_batch,
+    prepare_batch,
+    read_horizon,
+    read_resqml,
+    sample_horizon,
+)
+from grdecl_mesh import load_grid, load_property
+from streamlit.testing.v1 import AppTest
+
+
+@pytest.fixture
+def package(tmp_path):
+    ns = "urn:test"
+
+    def element(parent, name, value=None):
+        e = ET.SubElement(parent, "{" + ns + "}" + name)
+        if value is not None:
+            e.text = str(value)
+        return e
+
+    def obj(kind, uuid):
+        return ET.Element("{" + ns + "}" + kind, uuid=uuid)
+
+    crs = obj("LocalDepth3dCrs", "crs")
+    for name, value in {
+        "ProjectedUom": "ft",
+        "VerticalUom": "ft",
+        "XOffset": 0,
+        "YOffset": 0,
+        "ZOffset": 0,
+        "ArealRotation": 0,
+        "ProjectedAxisOrder": "easting northing",
+        "ZIncreasingDownward": "true",
+    }.items():
+        element(crs, name, value)
+    proxy = obj("EpcExternalPartReference", "proxy")
+    grid = obj("IjkGridRepresentation", "grid")
+    element(element(grid, "Citation"), "Title", "Grid 2 layers")
+    for n, v in [("Ni", 2), ("Nj", 2), ("Nk", 2)]:
+        element(grid, n, v)
+    geo = element(grid, "Geometry")
+    element(element(geo, "LocalCrs"), "UUID", "crs")
+    element(element(geo, "PillarGeometryIsDefined"), "Value", "true")
+    element(element(geo, "CellGeometryIsDefined"), "Value", "true")
+    coords = element(element(geo, "Points"), "Coordinates")
+    element(coords, "PathInHdfFile", "/points")
+    element(element(coords, "HdfProxy"), "UUID", "proxy")
+    props = []
+    for title, uuid in [("Facies", "facies"), ("Porosity", "poro")]:
+        r = obj("DiscreteProperty" if title == "Facies" else "ContinuousProperty", uuid)
+        element(element(r, "Citation"), "Title", title)
+        element(r, "IndexableElement", "cells")
+        element(r, "Count", 1)
+        element(element(r, "SupportingRepresentation"), "UUID", "grid")
+        v = element(element(r, "PatchOfValues"), "Values")
+        element(v, "NullValue", 2147483646)
+        v = element(v, "Values")
+        element(v, "PathInHdfFile", "/" + uuid)
+        element(element(v, "HdfProxy"), "UUID", "proxy")
+        props.append(r)
+    epc = tmp_path / "model.epc"
+    with zipfile.ZipFile(epc, "w") as z:
+        for r in [crs, proxy, grid, *props]:
+            z.writestr(
+                "obj_" + r.tag.split("}")[-1] + "_" + r.attrib["uuid"] + ".xml",
+                ET.tostring(r),
+            )
+        z.writestr(
+            "_rels/obj_EpcExternalPartReference_proxy.xml.rels",
+            '<Relationships><Relationship Target="model.h5" TargetMode="External"/></Relationships>',
+        )
+    points = np.zeros((3, 3, 3, 3))
+    x, y = np.meshgrid([0.0, 100, 200], [0.0, 100, 200])
+    for k, depth in enumerate([1100.0, 1025.0, 1000.0]):
+        points[k, ..., 0] = x / 0.3048
+        points[k, ..., 1] = y / 0.3048
+        points[k, ..., 2] = depth / 0.3048
+    with h5py.File(tmp_path / "model.h5", "w") as h:
+        h["points"] = points.reshape(3, 9, 3)
+        h["facies"] = np.arange(1, 9, dtype=np.int32)
+        h["poro"] = np.arange(8) / 100 + 0.1
+    return epc
+
+
+@pytest.fixture
+def horizons(tmp_path):
+    top = tmp_path / "top.xyz"
+    base = tmp_path / "base.xyz"
+    np.savetxt(top, [[0, 0, 2000], [200, 0, 2100], [0, 200, 2200], [200, 200, 2300]])
+    np.savetxt(base, [[0, 0, 2100], [200, 0, 2300], [0, 200, 2400], [200, 200, 2600]])
+    return top, base
+
+
+def test_resqml_matches_properties_and_converts_feet(package):
+    rows = catalogue(package)
+    assert len(rows) == 1
+    nodes, props, active, metadata = read_resqml(rows[0])
+    np.testing.assert_allclose(nodes[:, 0, 0, 2], [1000, 1025, 1100])
+    np.testing.assert_allclose(nodes[0, -1, -1, :2], [200, 200])
+    np.testing.assert_array_equal(props["FACIES"][0], [[5, 6], [7, 8]])
+    np.testing.assert_allclose(props["POROSITY"][0], [[0.14, 0.15], [0.16, 0.17]])
+    assert active.all() and metadata["k_reversed"]
+
+
+def test_fit_preserves_fractional_layer_thickness(package, horizons, tmp_path):
+    row = catalogue(package)[0]
+    nodes, _, _, _ = read_resqml(row)
+    top, base = (
+        sample_horizon(read_horizon(path), nodes[0, ..., :2]) for path in horizons
+    )
+    fitted = fit_depth(nodes, top, base)
+    np.testing.assert_allclose(fitted[1, ..., 2], top + 0.25 * (base - top))
+    np.testing.assert_array_equal(fitted[..., :2], nodes[..., :2])
+    manifest = prepare_batch([row], *horizons, tmp_path / "batch")
+    original = load_grid(manifest["models"][0]["original"])
+    shifted = load_grid(manifest["models"][0]["fitted"])
+    np.testing.assert_array_equal(
+        load_property(manifest["models"][0]["original"], "FACIES", original.shape),
+        load_property(manifest["models"][0]["fitted"], "FACIES", shifted.shape),
+    )
+    np.testing.assert_allclose(shifted.corners[0, 0, 0, 0], [0, 0, 2000])
+    source = tmp_path / "source"
+    paths = install_batch(manifest, source)
+    assert len(paths) == 1 and Path(paths[0]).exists()
+    with pytest.raises(ValueError, match="already exists"):
+        install_batch(manifest, source)
+    assert json.loads((tmp_path / "batch/manifest.json").read_text())["models"][0][
+        "shape"
+    ] == [2, 2, 2]
+
+
+def test_zmap_north_to_south_column_order_and_holes(tmp_path):
+    path = tmp_path / "top.dat"
+    path.write_text(
+        "!test\n@Test,GRID,2\n12,1e30,,7,1\n2,2,0,100,0,100\n0,0,0\n@\n"
+        + "".join(f"{v:12.3f}" for v in [1000, 1100, 1200, 1300])
+        + "\n"
+    )
+    h = read_horizon(path)
+    np.testing.assert_allclose(
+        sample_horizon(h, np.array([[0, 100], [100, 0], [50, 50]])), [1000, 1300, 1150]
+    )
+    h["z"][0, 0] = np.nan
+    with pytest.raises(ValueError, match="missing depth"):
+        sample_horizon(h, np.array([[0, 0]]))
+
+
+def test_missing_companion_and_bad_coverage_fail_without_install(
+    package, horizons, tmp_path
+):
+    row = catalogue(package)[0]
+    top, base = horizons
+    np.savetxt(top, [[0, 0, 1], [1, 0, 1], [0, 1, 1]])
+    with pytest.raises(ValueError, match="missing depth"):
+        prepare_batch([row], top, base, tmp_path / "failed")
+    assert not (tmp_path / "failed/manifest.json").exists()
+    (package.parent / "model.h5").rename(package.parent / "elsewhere.h5")
+    with pytest.raises(ValueError, match="Missing HDF"):
+        read_resqml(row)
+
+
+def test_bulk_packages_install_together(package, horizons, tmp_path):
+    second = package.with_name("second.epc")
+    second.write_bytes(package.read_bytes())
+    rows = catalogue(package) + catalogue(second)
+    manifest = prepare_batch(rows, *horizons, tmp_path / "bulk")
+    assert len(manifest["models"]) == 2
+    source = tmp_path / "source"
+    paths = install_batch(manifest, source)
+    assert len(paths) == 2
+    assert len(list(source.glob("*.GRDECL"))) == 2
+
+
+def test_invalid_targets_inclined_and_pinched_layers(package):
+    nodes, _, _, _ = read_resqml(catalogue(package)[0])
+    with pytest.raises(ValueError, match="Base must"):
+        fit_depth(nodes, np.ones((3, 3)) * 100, np.ones((3, 3)) * 90)
+    inclined = nodes.copy()
+    inclined[1, ..., 0] += 1
+    with pytest.raises(ValueError, match="vertical pillars"):
+        fit_depth(inclined, np.zeros((3, 3)), np.ones((3, 3)))
+    nodes[1, ..., 2] = nodes[0, ..., 2]
+    fitted = fit_depth(nodes, np.zeros((3, 3)), np.ones((3, 3)))
+    np.testing.assert_array_equal(fitted[0, ..., 2], fitted[1, ..., 2])
+
+
+@pytest.mark.parametrize(
+    "profile,suffix",
+    [
+        ("Siliciclastics", "siliciclastics"),
+        ("Carbonates", "carbonates"),
+        ("MVP", "mvp"),
+    ],
+)
+def test_preprocessing_workflow_fit_preview_and_install(
+    package, horizons, tmp_path, monkeypatch, profile, suffix
+):
+    monkeypatch.delitem(sys.modules, "grid_plot", raising=False)
+    data = tmp_path / "workspace"
+    project = data / ("Depth_" + suffix)
+    work = project / "Pre-processing"
+    work.mkdir(parents=True)
+    (project / "project_config.json").write_text(
+        json.dumps({"workflow_profile": profile}), encoding="utf-8"
+    )
+    (work / "inputs.json").write_text(
+        json.dumps({"epc": [str(package)], "horizons": [str(p) for p in horizons]}),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("GO_FORWARD_DATA_ROOT", str(data))
+    monkeypatch.setenv("GO_FORWARD_RUNTIME_HOME", str(tmp_path / "runtime"))
+    app = AppTest.from_file(
+        str(Path(__file__).resolve().parents[1] / "dashboard/streamlit_app.py"),
+        default_timeout=90,
+    ).run()
+    assert not app.exception
+    assert app.tabs[0].label == "Pre-processing"
+    assert not app.error, [e.value for e in app.error]
+    next(
+        b for b in app.button if b.label == "Fit selected grids and preview"
+    ).click().run()
+    assert not app.exception and not app.error
+    assert any(
+        s.value == "Depositional and present-day comparison" for s in app.subheader
+    )
+    assert not list((project / "original_grdecl").glob("*present_day.GRDECL"))
+    next(
+        b for b in app.button if b.label == "Use present-day grids in workflow"
+    ).click().run()
+    assert not app.exception and not app.error
+    installed = list((project / "original_grdecl").glob("*present_day.GRDECL"))
+    assert len(installed) == 1
+    grid = load_grid(installed[0])
+    np.testing.assert_allclose(grid.corners[0, 0, 0, 0, 2], 2000)

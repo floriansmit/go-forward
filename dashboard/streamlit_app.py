@@ -1708,6 +1708,8 @@ def choose_source_folder_with_windows_explorer(
     title: str = "Select folder containing source GRDECL files",
 ) -> None:
     """Open a native Windows folder chooser for this local dashboard session."""
+    st.session_state.pop(error_key, None)
+    window = None
     try:
         import tkinter as tk
         from tkinter import filedialog
@@ -1715,12 +1717,18 @@ def choose_source_folder_with_windows_explorer(
         window = tk.Tk()
         window.withdraw()
         window.attributes("-topmost", True)
-        folder = filedialog.askdirectory(title=title)
-        window.destroy()
+        current = Path(st.session_state.get(selection_key, '')).expanduser()
+        options = {'title': title, 'mustexist': True, 'parent': window}
+        if current.is_dir():
+            options['initialdir'] = str(current.resolve())
+        folder = filedialog.askdirectory(**options)
         if folder:
             st.session_state[selection_key] = folder
     except Exception as exc:
         st.session_state[error_key] = f"Could not open the Windows folder chooser: {exc}"
+    finally:
+        if window is not None:
+            window.destroy()
 
 
 def choose_source_grdecl_files_with_windows_explorer(
@@ -3734,7 +3742,8 @@ if preprocessing_tab is not None:
     with preprocessing_tab:
         render_preprocessing_tab(ACTIVE_PROJECT_DATA_DIR, ACTIVE_SOURCE_GRDECL_DIR,
                                  palette_reader=read_facies_config, facies_label=facies_label,
-                                 default_colour=default_facies_color)
+                                 default_colour=default_facies_color,
+                                 folder_picker=choose_source_folder_with_windows_explorer)
 
 if fsm_tab is not None:
     from badlands_tab import render_badlands_tab

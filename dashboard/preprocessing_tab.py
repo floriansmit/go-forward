@@ -177,7 +177,7 @@ def grid_preview(
 
 @st.fragment
 def render_preprocessing_tab(
-    project, source_dir, *, palette_reader, facies_label, default_colour
+    project, source_dir, *, palette_reader, facies_label, default_colour, folder_picker
 ):
     work = Path(project) / "Pre-processing"
     work.mkdir(parents=True, exist_ok=True)
@@ -199,11 +199,28 @@ def render_preprocessing_tab(
         st.caption(
             "For large local batches, load a folder to read the files in place. Browser uploads support up to 2 GB per RESQML file."
         )
-        folder = st.text_input(
-            "Local RESQML folder",
-            key=prefix + "folder",
-            help="Loads EPC packages and their matching HDF companions directly from this folder, without uploading or copying them.",
-        )
+        folder_field, browse = st.columns([5, 1], vertical_alignment="bottom")
+        with folder_field:
+            folder = st.text_input(
+                "Local RESQML folder",
+                key=prefix + "folder",
+                help="Browse to a folder, or paste its path. EPC packages and their HDF companions are read in place.",
+            )
+        with browse:
+            st.button(
+                "Browse...",
+                key=prefix + "browse_folder",
+                icon=":material/folder_open:",
+                width="stretch",
+                on_click=folder_picker,
+                kwargs={
+                    "selection_key": prefix + "folder",
+                    "error_key": prefix + "browse_error",
+                    "title": "Select folder containing RESQML EPC and HDF files",
+                },
+            )
+        if st.session_state.get(prefix + "browse_error"):
+            st.error(st.session_state[prefix + "browse_error"])
         if st.button(
             "Load RESQML folder",
             key=prefix + "load_folder",

@@ -4,6 +4,7 @@ import json
 import sys
 import zipfile
 from pathlib import Path
+from unittest.mock import MagicMock
 from xml.etree import ElementTree as ET
 
 import h5py
@@ -224,6 +225,19 @@ def test_invalid_targets_inclined_and_pinched_layers(package):
 def test_preprocessing_workflow_fit_preview_and_install(
     package, horizons, tmp_path, monkeypatch, profile, suffix
 ):
+    import tkinter
+    from tkinter import filedialog
+
+    roots = []
+
+    def fake_window():
+        window = MagicMock()
+        roots.append(window)
+        return window
+
+    monkeypatch.setattr(tkinter, "Tk", fake_window)
+    picker = MagicMock(side_effect=[str(package.parent), ""])
+    monkeypatch.setattr(filedialog, "askdirectory", picker)
     monkeypatch.delitem(sys.modules, "grid_plot", raising=False)
     data = tmp_path / "workspace"
     project = data / ("Depth_" + suffix)
@@ -245,6 +259,20 @@ def test_preprocessing_workflow_fit_preview_and_install(
     assert not app.exception
     assert app.tabs[0].label == "Pre-processing"
     assert not app.error, [e.value for e in app.error]
+    browse = next(b for b in app.button if b.label == "Browse...")
+    browse.click().run()
+    assert not app.exception
+    assert next(
+        t for t in app.text_input if t.label == "Local RESQML folder"
+    ).value == str(package.parent)
+    assert not next(b for b in app.button if b.label == "Load RESQML folder").disabled
+    next(b for b in app.button if b.label == "Browse...").click().run()
+    assert next(
+        t for t in app.text_input if t.label == "Local RESQML folder"
+    ).value == str(package.parent)
+    assert picker.call_args.kwargs["mustexist"]
+    for window in roots:
+        window.destroy.assert_called_once()
     next(
         b for b in app.button if b.label == "Fit selected grids and preview"
     ).click().run()

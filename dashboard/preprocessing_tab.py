@@ -14,7 +14,9 @@ import plotly.graph_objects as go
 import streamlit as st
 from depth_preprocessing import (
     catalogue,
+    default_grid_indices,
     discover_packages,
+    export_batch,
     export_names,
     grid_from_nodes,
     horizon_depth_order,
@@ -397,7 +399,6 @@ def render_preprocessing_tab(
                     json.dumps(registry, indent=2), encoding="utf-8"
                 )
     rows = []
-    defaults = []
     skipped = []
     inventory_progress = (
         st.progress(0.0, text="Reading RESQML package metadata...")
@@ -412,7 +413,6 @@ def render_preprocessing_tab(
             )
             p = Path(filename)
             group = catalogue_snapshot(p)
-            defaults.append(len(rows) + len(group) - 1)
             rows.extend(group)
         except (ValueError, OSError, KeyError, BadZipFile) as exc:
             skipped.append({"Package": str(filename), "Reason": str(exc)})
@@ -459,14 +459,14 @@ def render_preprocessing_tab(
     selected = st.multiselect(
         "Grids to fit",
         range(len(rows)),
-        default=defaults,
+        default=default_grid_indices(rows),
         format_func=lambda i: (
             f"{Path(rows[i]['epc']).name} · {rows[i]['title']} · {rows[i]['shape'][2]} × {rows[i]['shape'][1]} × {rows[i]['shape'][0]}"
         ),
         key=prefix + "models:" + inventory_key,
     )
     st.caption(
-        "The fullest grid in each package is selected initially. Select additional snapshots or realizations to process them together."
+        "The fullest grid for each simulation in each package is selected initially. Simulation numbers are read from grid titles, including packages containing many simulations."
     )
     st.dataframe(
         pd.DataFrame(
@@ -769,6 +769,7 @@ def render_preprocessing_tab(
                 [
                     {
                         "Source package": Path(r["source_epc"]).name,
+                        "Grid title": r["title"],
                         "Workflow grid filename": name,
                     }
                     for r, name in zip(manifest["models"], names)
@@ -779,6 +780,72 @@ def render_preprocessing_tab(
     except ValueError as exc:
         naming_valid = False
         st.error(str(exc))
+    st.subheader("Export files to a folder")
+    destination_field, destination_browse = st.columns(
+        [5, 1], vertical_alignment="bottom"
+    )
+    with destination_field:
+        export_folder = st.text_input(
+            "Export destination folder",
+            key=prefix + "export_folder",
+            help="A new batch subfolder will be created here for the portal files.",
+        )
+    with destination_browse:
+        st.button(
+            "Browse export folder...",
+            key=prefix + "browse_export",
+            on_click=folder_picker,
+            kwargs={
+                "selection_key": prefix + "export_folder",
+                "error_key": prefix + "export_browse_error",
+                "title": "Select export destination folder",
+            },
+        )
+    if st.session_state.get(prefix + "export_browse_error"):
+        st.error(st.session_state[prefix + "export_browse_error"])
+    formats = {
+        "ZIP (compressed GRDECL files)": "zip",
+        "TAR.XZ (maximum compression)": "tar.xz",
+        "Uncompressed GRDECL files": "none",
+    }
+    selected_format = st.selectbox(
+        "Export file format", list(formats), key=prefix + "export_format"
+    )
+    st.caption(
+        "Compression is lossless. ZIP is widely supported; TAR.XZ can be smaller but slower. Choose a format accepted by the EU portal. The archive contains the named GRDECL files; an export manifest is saved alongside it."
+    )
+    if st.button(
+        "Export present-day grids to folder",
+        key=prefix + "export",
+        disabled=not naming_valid or not export_folder.strip(),
+    ):
+        try:
+            destination = Path(export_folder.strip().strip('"')).expanduser().resolve()
+            if not destination.is_dir():
+                raise ValueError("Select an existing export destination folder")
+            with st.status(
+                "Exporting present-day grids...", expanded=True
+            ) as export_status:
+                bar = st.progress(0.0, text="Starting export...")
+                result = export_batch(
+                    manifest,
+                    destination / (name_prefix.strip() + "_" + uuid4().hex[:8]),
+                    name_prefix,
+                    archive_format=formats[selected_format],
+                    progress=lambda value, message: bar.progress(value, text=message),
+                )
+                export_status.update(
+                    label="Folder export complete", state="complete", expanded=False
+                )
+            prepared["folder_export"] = result
+        except (ValueError, OSError) as exc:
+            st.error(f"Folder export failed: {exc}")
+    if prepared.get("folder_export"):
+        result = prepared["folder_export"]
+        st.success(f"Exported to {result['folder']}")
+        st.caption(
+            f"Grid files: {result['exported_bytes'] / 1024**2:,.2f} MiB; uncompressed: {result['uncompressed_bytes'] / 1024**2:,.2f} MiB. Export is independent of adding grids to the workflow."
+        )
     if st.button(
         "Use present-day grids in workflow",
         key=prefix + "install",

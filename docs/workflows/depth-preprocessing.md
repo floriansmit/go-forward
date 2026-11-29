@@ -12,8 +12,9 @@ It imports RESQML packages and fits their grid geometry between two depth horizo
    RESQML folder** using **Browse...** (or paste a path), then choose
    **Load RESQML folder**: all paired EPC/HDF packages
    in that folder are registered without uploading or copying their HDF arrays.
-2. Select the grids to process. The fullest grid in each package is selected by
-   default; other time snapshots or realizations can be added. Dimensions and
+2. Select the grids to process. The fullest grid for each simulation in each
+   package is selected by default, including when all simulations share one
+   EPC/HDF pair; other time snapshots can be added. Dimensions and
    declared units are shown for every selected grid.
 3. Import depth horizons as ZMAP grids (`.dat`, `.zmap`, `.grd`) or numeric XYZ/CSV
    files with three columns, no header: X, Y, Z. Set the horizon units (metres or
@@ -33,10 +34,24 @@ It imports RESQML packages and fits their grid geometry between two depth horizo
    fractional depth between the source top and base. Local layer pinchouts remain
    pinched. The resulting top and base match the sampled target horizons.
 6. Enter a **Grid base name** and review the proposed filenames. For example,
-   `name` with source package `36.epc` becomes `name_sim_36.GRDECL`. Simulation
-   numbers are retained from numeric EPC names, with simulation titles and batch
-   order as fallbacks. Multiple snapshots of one simulation also include `_k_N`.
+   `name` with grid title `StratGrid_Simu_36_88` becomes `name_sim_36.GRDECL`,
+   regardless of the EPC filename. Titles with `Sim_36` or `Simulation 36` also
+   work. Numeric EPC names are a fallback for older individual exports. An
+   unnumbered grid in a shared package blocks naming instead of guessing which
+   simulation it belongs to. A single unnumbered standalone grid defaults to 1.
+   Multiple snapshots of one simulation also include `_k_N`.
    The name can change after fitting without recomputing geometry.
+7. For portal uploads, choose **Browse export folder...**, an **Export file
+   format**, then **Export present-day grids to folder**. A fresh batch subfolder
+   is created under the selected destination. Choose plain named GRDECL files,
+   a standard ZIP (DEFLATE level 9), or TAR.XZ (LZMA preset 9). Archives preserve
+   the exact GRDECL bytes, contain only the named grid files, and are streamed to
+   disk. `export_manifest.json` is saved alongside the export for provenance.
+   The progress bar reports each grid; the completed export reports the location,
+   output size and uncompressed size. TAR.XZ can be smaller but takes longer;
+   use a format accepted by your portal. Exporting does not install workflow
+   grids, and can be repeated into a new batch subfolder.
+8. To continue in this dashboard instead,
    **Use present-day grids in workflow** installs the completed batch in the
    project's source folder. They then appear in
    the model selectors used by the subsequent diagenesis and fracture workflows.

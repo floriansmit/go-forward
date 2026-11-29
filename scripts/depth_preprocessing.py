@@ -10,6 +10,8 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import shutil
+import tarfile
 import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
@@ -580,8 +582,32 @@ def horizon_depth_order(paths, unit="m", positive_down=True, xy=None):
     return top, base, ranked
 
 
+def simulation_number(record):
+    """Grid titles identify simulations even when many grids share one EPC."""
+    match = re.search(
+        r"(?:^|[^a-z0-9])(?:simulation|simu|sim)[\s_-]*(\d+)(?=$|[^0-9])",
+        record["title"],
+        re.IGNORECASE,
+    )
+    if match:
+        return int(match[1])
+    stem = Path(record.get("source_epc", record.get("epc", ""))).stem
+    return int(stem) if stem.isdigit() else None
+
+
+def default_grid_indices(rows):
+    """Select the fullest snapshot of every simulation in every package."""
+    fullest = {}
+    for index, row in enumerate(rows):
+        identity = (row["epc"], simulation_number(row))
+        previous = fullest.get(identity)
+        if previous is None or row["shape"][0] > rows[previous]["shape"][0]:
+            fullest[identity] = index
+    return list(fullest.values())
+
+
 def export_names(manifest, prefix):
-    """Keep simulation numbers from EPC names, with title and ordinal fallbacks."""
+    """Use title simulation numbers first; numeric EPC names are a fallback."""
     prefix = prefix.strip()
     if (
         not prefix
@@ -593,17 +619,16 @@ def export_names(manifest, prefix):
         )
     numbers = []
     for index, record in enumerate(manifest["models"], 1):
-        stem = Path(record["source_epc"]).stem
-        match = re.search(
-            r"(?:simu?|simulation)[_-]?(\d+)", record["title"], re.IGNORECASE
-        )
-        numbers.append(
-            str(int(stem))
-            if stem.isdigit()
-            else str(int(match[1]))
-            if match
-            else str(index)
-        )
+        number = simulation_number(record)
+        if (
+            number is None
+            and sum(r["source_epc"] == record["source_epc"] for r in manifest["models"])
+            > 1
+        ):
+            raise ValueError(
+                f"Cannot identify simulation number in grid title: {record['title']}. Use titles containing Simu_1, Sim_1 or Simulation 1."
+            )
+        numbers.append(str(number if number is not None else index))
     names = [
         f"{prefix}_sim_{number}"
         + (f"_k_{record['shape'][0]}" if numbers.count(number) > 1 else "")
@@ -615,6 +640,88 @@ def export_names(manifest, prefix):
             "Multiple selected grids have the same simulation number and layer count; select one snapshot per simulation"
         )
     return names
+
+
+def export_batch(manifest, output, name_prefix, archive_format="zip", progress=None):
+    """Export into a fresh folder; archive GRDECLs directly without RAM copies.
+
+    The caller chooses a new subfolder, keeping existing destination files safe.
+    Lossless archives contain exactly the same GRDECL bytes as workflow exports.
+    """
+    if archive_format not in {"none", "zip", "tar.xz"}:
+        raise ValueError("Choose uncompressed files, ZIP or TAR.XZ")
+    names = export_names(manifest, name_prefix)
+    sources = [Path(record["fitted"]) for record in manifest["models"]]
+    if not sources or any(not source.is_file() for source in sources):
+        raise ValueError("Fitted grid outputs are missing; fit the batch again")
+    output = Path(output).resolve()
+    output.mkdir(parents=True, exist_ok=False)
+    written = []
+    total = sum(source.stat().st_size for source in sources)
+
+    def report(index):
+        if progress:
+            progress(
+                index / len(sources),
+                f"Exporting grid {index + 1}/{len(sources)}: {names[index]}",
+            )
+
+    try:
+        if archive_format == "none":
+            for index, (source, name) in enumerate(zip(sources, names)):
+                report(index)
+                destination = output / name
+                written.append(destination)
+                with destination.open("xb") as target, source.open("rb") as src:
+                    shutil.copyfileobj(src, target)
+        else:
+            archive_path = output / (name_prefix.strip() + "." + archive_format)
+            written.append(archive_path)
+            if archive_format == "zip":
+                with zipfile.ZipFile(
+                    archive_path,
+                    "x",
+                    compression=zipfile.ZIP_DEFLATED,
+                    compresslevel=9,
+                    allowZip64=True,
+                ) as archive:
+                    for index, (source, name) in enumerate(zip(sources, names)):
+                        report(index)
+                        archive.write(source, arcname=name)
+            else:
+                with tarfile.open(archive_path, "w:xz", preset=9) as archive:
+                    for index, (source, name) in enumerate(zip(sources, names)):
+                        report(index)
+                        archive.add(source, arcname=name, recursive=False)
+        result = {
+            "folder": str(output),
+            "files": [str(p) for p in written],
+            "uncompressed_bytes": total,
+            "exported_bytes": sum(p.stat().st_size for p in written),
+            "archive_format": archive_format,
+            "models": [
+                {
+                    "filename": name,
+                    "title": r["title"],
+                    "source_epc": r["source_epc"],
+                    "source_uuid": r["source_uuid"],
+                }
+                for name, r in zip(names, manifest["models"])
+            ],
+        }
+        audit = output / "export_manifest.json"
+        written.append(audit)
+        audit.write_text(
+            json.dumps({**manifest, "export": result}, indent=2), encoding="utf-8"
+        )
+        if progress:
+            progress(1.0, "Export complete")
+        return result
+    except Exception:
+        for path in written:
+            path.unlink(missing_ok=True)
+        output.rmdir()
+        raise
 
 
 def install_batch(manifest, source_dir, name_prefix=None):

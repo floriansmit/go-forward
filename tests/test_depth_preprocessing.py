@@ -3,6 +3,7 @@
 import itertools
 import json
 import sys
+import tarfile
 import zipfile
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -13,7 +14,9 @@ import numpy as np
 import pytest
 from depth_preprocessing import (
     catalogue,
+    default_grid_indices,
     discover_packages,
+    export_batch,
     export_names,
     fit_depth,
     horizon_depth_order,
@@ -22,6 +25,7 @@ from depth_preprocessing import (
     read_horizon,
     read_resqml,
     sample_horizon,
+    simulation_number,
     validate_companions,
 )
 from grdecl_mesh import load_grid, load_property
@@ -341,6 +345,21 @@ def test_preprocessing_workflow_fit_preview_and_install(
         "Gassum"
     ).run()
     assert not app.exception and not app.error
+    destination = tmp_path / "portal"
+    destination.mkdir()
+    picker.side_effect = [str(destination)]
+    next(b for b in app.button if b.label == "Browse export folder...").click().run()
+    assert next(
+        t for t in app.text_input if t.label == "Export destination folder"
+    ).value == str(destination)
+    next(
+        b for b in app.button if b.label == "Export present-day grids to folder"
+    ).click().run()
+    assert not app.exception and not app.error
+    archive_path = next(destination.glob("*/Gassum.zip"))
+    with zipfile.ZipFile(archive_path) as archive:
+        assert archive.namelist() == ["Gassum_sim_1.GRDECL"]
+    assert not list((project / "original_grdecl").glob("Gassum_sim_*.GRDECL"))
     next(
         b for b in app.button if b.label == "Use present-day grids in workflow"
     ).click().run()
@@ -438,3 +457,134 @@ def test_renamed_pair_resolves_by_all_dataset_ids(package):
         del hdf["poro"]
     with pytest.raises(ValueError, match="No unique"):
         validate_companions(catalogue(renamed))
+
+
+@pytest.mark.parametrize(
+    "title, expected",
+    [
+        ("StratGrid_Simu_36_88", 36),
+        ("Simulation 007", 7),
+        ("model_SIM-2", 2),
+        ("simulation3_snapshot", 3),
+        ("simple_99", 999),
+    ],
+)
+def test_title_simulation_number_takes_precedence(title, expected):
+    assert simulation_number({"title": title, "source_epc": "999.epc"}) == expected
+
+
+def test_default_selection_includes_all_bulk_simulations():
+    rows = [
+        {
+            "epc": "bulk.epc",
+            "title": f"StratGrid_Simu_{sim}_{k - 1}",
+            "shape": [k, 2, 2],
+        }
+        for sim, k in [(2, 4), (1, 89), (2, 89), (1, 4)]
+    ]
+    assert default_grid_indices(rows) == [2, 1]
+    models = [{**rows[i], "source_epc": "999.epc"} for i in default_grid_indices(rows)]
+    assert export_names({"models": models}, "name") == [
+        "name_sim_2.GRDECL",
+        "name_sim_1.GRDECL",
+    ]
+    models[0]["title"] = "unnumbered grid"
+    models[0]["source_epc"] = models[1]["source_epc"] = "bulk.epc"
+    with pytest.raises(ValueError, match="Cannot identify simulation"):
+        export_names({"models": models}, "name")
+
+
+def test_bulk_epc_reads_and_fits_multiple_simulations(package, horizons, tmp_path):
+    bulk = tmp_path / "bulk.epc"
+    with zipfile.ZipFile(package) as source, zipfile.ZipFile(bulk, "w") as target:
+        for name in source.namelist():
+            payload = source.read(name)
+            if name.endswith(".rels"):
+                target.writestr(name, payload.replace(b"model.h5", b"bulk.h5"))
+                continue
+            root = ET.fromstring(payload)
+            if not root.tag.endswith(
+                ("}IjkGridRepresentation", "}DiscreteProperty", "}ContinuousProperty")
+            ):
+                target.writestr(name, payload)
+                continue
+            for sim in (1, 2):
+                copy = ET.fromstring(payload)
+                copy.attrib["uuid"] += f"_sim{sim}"
+                for element in copy.iter():
+                    if element.tag.endswith("}PathInHdfFile"):
+                        element.text = f"/sim{sim}" + element.text
+                    elif element.tag.endswith("}UUID") and element.text == "grid":
+                        element.text += f"_sim{sim}"
+                if copy.tag.endswith("}IjkGridRepresentation"):
+                    copy.find(".//{*}Title").text = f"StratGrid_Simu_{sim}_88"
+                target.writestr(
+                    name.replace(".xml", f"_sim{sim}.xml"), ET.tostring(copy)
+                )
+    with (
+        h5py.File(package.with_suffix(".h5")) as source,
+        h5py.File(bulk.with_suffix(".h5"), "w") as target,
+    ):
+        for sim in (1, 2):
+            group = target.create_group(f"sim{sim}")
+            for name in source:
+                source.copy(name, group)
+    rows = catalogue(bulk)
+    assert len(rows) == 2 and len(default_grid_indices(rows)) == 2
+    manifest = prepare_batch(rows, *horizons, tmp_path / "bulk-batch")
+    assert export_names(manifest, "name") == ["name_sim_1.GRDECL", "name_sim_2.GRDECL"]
+    for record in manifest["models"]:
+        assert load_grid(record["fitted"]).shape == (2, 2, 2)
+
+
+@pytest.mark.parametrize("method", ["none", "zip", "tar.xz"])
+def test_folder_export_is_lossless_and_preserves_existing_files(
+    package, horizons, tmp_path, method
+):
+    manifest = prepare_batch(catalogue(package), *horizons, tmp_path / "batch")
+    original = Path(manifest["models"][0]["fitted"]).read_bytes()
+    destination = tmp_path / "portal-export"
+    updates = []
+    result = export_batch(
+        manifest,
+        destination,
+        "name",
+        method,
+        progress=lambda value, message: updates.append(value),
+    )
+    assert result["uncompressed_bytes"] == len(original)
+    assert updates[0] == 0 and updates[-1] == 1
+    name = "name_sim_1.GRDECL"
+    if method == "none":
+        actual = (destination / name).read_bytes()
+    elif method == "zip":
+        with zipfile.ZipFile(result["files"][0]) as archive:
+            assert archive.namelist() == [name]
+            actual = archive.read(name)
+    else:
+        with tarfile.open(result["files"][0], "r:xz") as archive:
+            assert archive.getnames() == [name]
+            actual = archive.extractfile(name).read()
+    assert actual == original
+    audit = json.loads(
+        (destination / "export_manifest.json").read_text(encoding="utf-8")
+    )
+    assert audit["export"]["models"][0]["filename"] == name
+    with pytest.raises(FileExistsError):
+        export_batch(manifest, destination, "name", method)
+    assert (destination / "export_manifest.json").exists()
+
+
+def test_folder_export_rolls_back_partial_archive(
+    package, horizons, tmp_path, monkeypatch
+):
+    manifest = prepare_batch(catalogue(package), *horizons, tmp_path / "batch")
+
+    def fail(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(zipfile.ZipFile, "write", fail)
+    destination = tmp_path / "failed-export"
+    with pytest.raises(OSError, match="disk full"):
+        export_batch(manifest, destination, "name")
+    assert not destination.exists()

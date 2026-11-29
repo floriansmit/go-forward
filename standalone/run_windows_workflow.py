@@ -78,9 +78,8 @@ def run_workflow(root):
         {"1": False, "2": True},
         "1",
     )
-    archive_format = choose(
-        "Archive: 1 = ZIP, 2 = smaller TAR.XZ [1]: ", {"1": "zip", "2": "tar.xz"}, "1"
-    )
+    archive_format = "zip"
+    print("Output archive: ZIP (accepted by the EU portal).")
     environment = root / ".venv"
     python = environment / "Scripts/python.exe"
     print(

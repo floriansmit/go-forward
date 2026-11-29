@@ -9,8 +9,8 @@ script needs only Python. In the downloadable bundle, all scripts are together.
 2. Extract the entire ZIP. Put the two horizons in `job/horizons/` and the
    EPC/HDF files in `job/simulations/`, as illustrated below.
 3. Double-click **Run_conversion.bat**. Enter a grid base name, choose the
-   horizon units and Z direction, and choose ZIP or TAR.XZ. Press Enter to use
-   the defaults: `model`, metres, positive-down depths, ZIP.
+   horizon units and Z direction. Press Enter to use the defaults: `model`,
+   metres and positive-down depths. The launcher always creates a ZIP.
 
 The launcher creates its own `.venv` folder and installs the dependencies there;
 it does not change other Python environments. First use requires internet.
@@ -107,19 +107,13 @@ Standard ZIP:
 python compress_grdecl.py job/output/grdecl --format zip
 ```
 
-Smaller compressed TAR.XZ:
+This creates `job/output/grdecl.zip`. Compression is lossless; the archive
+contains the named GRDECL files plus `manifest.json`. Original files are kept.
+Use `--output path/to/new_archive.zip` to choose another filename.
 
-```powershell
-python compress_grdecl.py job/output/grdecl --format tar.xz
-```
-
-These create `job/output/grdecl.zip` or `job/output/grdecl.tar.xz`. Both are
-lossless and contain the named GRDECL files plus `manifest.json`. The original
-files are kept. Use `--output path/to/new_archive.zip` to choose another filename.
-`--format tar` creates an uncompressed TAR, which does not reduce file size.
-
-On one 89-layer example: GRDECL 29.34 MB, ZIP 6.67 MB, TAR.XZ 3.35 MB. Compression
-ratios vary; TAR.XZ takes longer. Choose a format accepted by the upload portal.
+The EU portal accepts only ZIP and 7z. This workflow produces ZIP; TAR/TAR.XZ
+archives are not accepted there. The compression script retains TAR formats for
+other uses. On one 89-layer example, GRDECL was 29.34 MB and ZIP was 6.67 MB.
 
 Both scripts accept `--help`. They return exit code 0 on success and a nonzero
 code with an error message on failure, so they can be run in batch jobs.

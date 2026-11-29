@@ -48,7 +48,7 @@ def test_double_click_workflow_installs_converts_compresses_and_reuses_env(
 ):
     root = bundle(tmp_path)
     created = fake_environment(monkeypatch)
-    answers = iter(["A&B model", "2", "2", "2", "", "", "", ""])
+    answers = iter(["A&B model", "2", "2", "", "", ""])
     monkeypatch.setattr("builtins.input", lambda prompt: next(answers))
     commands = []
     monkeypatch.setattr(
@@ -61,8 +61,8 @@ def test_double_click_workflow_installs_converts_compresses_and_reuses_env(
     assert conversion[conversion.index("--name") + 1] == "A&B model"
     assert conversion[conversion.index("--horizon-unit") + 1] == "ft"
     assert "--z-up" in conversion
-    assert commands[2][-1] == "tar.xz"
-    assert archive.suffixes == [".tar", ".xz"]
+    assert commands[2][-1] == "zip"
+    assert archive.suffix == ".zip"
     second = workflow.run_workflow(root)
     assert archive != second and second.name == "grdecl.zip"
     assert len(created) == 1

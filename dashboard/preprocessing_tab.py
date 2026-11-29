@@ -803,16 +803,8 @@ def render_preprocessing_tab(
         )
     if st.session_state.get(prefix + "export_browse_error"):
         st.error(st.session_state[prefix + "export_browse_error"])
-    formats = {
-        "ZIP (compressed GRDECL files)": "zip",
-        "TAR.XZ (maximum compression)": "tar.xz",
-        "Uncompressed GRDECL files": "none",
-    }
-    selected_format = st.selectbox(
-        "Export file format", list(formats), key=prefix + "export_format"
-    )
     st.caption(
-        "Compression is lossless. ZIP is widely supported; TAR.XZ can be smaller but slower. Choose a format accepted by the EU portal. The archive contains the named GRDECL files; an export manifest is saved alongside it."
+        "Portal export uses lossless ZIP compression. The EU portal accepts ZIP and 7z; TAR archives are not accepted. The ZIP contains the named GRDECL files; an export manifest is saved alongside it."
     )
     if st.button(
         "Export present-day grids to folder",
@@ -831,7 +823,7 @@ def render_preprocessing_tab(
                     manifest,
                     destination / (name_prefix.strip() + "_" + uuid4().hex[:8]),
                     name_prefix,
-                    archive_format=formats[selected_format],
+                    archive_format="zip",
                     progress=lambda value, message: bar.progress(value, text=message),
                 )
                 export_status.update(

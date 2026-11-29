@@ -47,15 +47,14 @@ library. Standalone conversion writes fitted grids only, without dashboard previ
    simulation it belongs to. A single unnumbered standalone grid defaults to 1.
    Multiple snapshots of one simulation also include `_k_N`.
    The name can change after fitting without recomputing geometry.
-7. For portal uploads, choose **Browse export folder...**, an **Export file
-   format**, then **Export present-day grids to folder**. A fresh batch subfolder
-   is created under the selected destination. Choose plain named GRDECL files,
-   a standard ZIP (DEFLATE level 9), or TAR.XZ (LZMA preset 9). Archives preserve
-   the exact GRDECL bytes, contain only the named grid files, and are streamed to
-   disk. `export_manifest.json` is saved alongside the export for provenance.
+7. For portal uploads, choose **Browse export folder...**, then **Export
+   present-day grids to folder**. A fresh batch subfolder is created under the
+   selected destination with a standard ZIP (DEFLATE level 9). The EU portal
+   accepts ZIP and 7z; TAR archives are not accepted. ZIP preserves the exact
+   GRDECL bytes, contains only the named grid files, and is streamed to disk.
+   `export_manifest.json` is saved alongside the export for provenance.
    The progress bar reports each grid; the completed export reports the location,
-   output size and uncompressed size. TAR.XZ can be smaller but takes longer;
-   use a format accepted by your portal. Exporting does not install workflow
+   output size and uncompressed size. Exporting does not install workflow
    grids, and can be repeated into a new batch subfolder.
 8. To continue in this dashboard instead,
    **Use present-day grids in workflow** installs the completed batch in the

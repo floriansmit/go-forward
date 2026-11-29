@@ -3,6 +3,28 @@
 Use Python 3.12 or newer. The converter needs NumPy, SciPy and h5py. The compression
 script needs only Python. In the downloadable bundle, all scripts are together.
 
+## Windows: double-click workflow
+
+1. Install Python 3.12 or newer once, including the Windows Python launcher.
+2. Extract the entire ZIP. Put the two horizons in `job/horizons/` and the
+   EPC/HDF files in `job/simulations/`, as illustrated below.
+3. Double-click **Run_conversion.bat**. Enter a grid base name, choose the
+   horizon units and Z direction, and choose ZIP or TAR.XZ. Press Enter to use
+   the defaults: `model`, metres, positive-down depths, ZIP.
+
+The launcher creates its own `.venv` folder and installs the dependencies there;
+it does not change other Python environments. First use requires internet.
+Later runs reuse the environment and check the requirements. Each run writes
+its grids and archive into a new `job/output/run_.../` folder. The final message
+shows exactly which archive to upload. Existing results are preserved.
+
+The window stays open when finished or if a step fails. If conversion fails,
+compression is not run. Extract the ZIP before double-clicking; do not run the
+BAT file from inside the ZIP viewer. No administrator privileges or typed
+terminal commands are needed once Python is installed.
+
+The command-line workflow below remains available for batch jobs.
+
 ## 1. Set up once
 
 Open a terminal in the extracted bundle folder and run:

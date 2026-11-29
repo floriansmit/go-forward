@@ -25,6 +25,8 @@ def main():
             "README.md": root / "standalone/README.md",
             "requirements.txt": root / "standalone/requirements.txt",
             "LICENSE": root / "LICENSE",
+            "Run_conversion.bat": root / "standalone/Run_conversion.bat",
+            "run_windows_workflow.py": root / "standalone/run_windows_workflow.py",
         }
     )
     args.output.parent.mkdir(parents=True, exist_ok=True)
@@ -32,7 +34,15 @@ def main():
         args.output, "x", compression=zipfile.ZIP_DEFLATED, compresslevel=9
     ) as archive:
         for name, source in files.items():
-            archive.write(source, "resqml-depth-converter/" + name)
+            if name.endswith(".bat"):
+                archive.writestr(
+                    "resqml-depth-converter/" + name,
+                    source.read_text(encoding="utf-8")
+                    .replace("\r\n", "\n")
+                    .replace("\n", "\r\n"),
+                )
+            else:
+                archive.write(source, "resqml-depth-converter/" + name)
         for directory in ("job/horizons/", "job/simulations/"):
             archive.writestr("resqml-depth-converter/" + directory, "")
     print(args.output.resolve())

@@ -2,6 +2,7 @@
 
 import itertools
 import json
+import subprocess
 import sys
 import tarfile
 import zipfile
@@ -12,6 +13,8 @@ from xml.etree import ElementTree as ET
 import h5py
 import numpy as np
 import pytest
+from compress_grdecl import compress
+from convert_resqml_to_grdecl import convert
 from depth_preprocessing import (
     catalogue,
     default_grid_indices,
@@ -588,3 +591,131 @@ def test_folder_export_rolls_back_partial_archive(
     with pytest.raises(OSError, match="disk full"):
         export_batch(manifest, destination, "name")
     assert not destination.exists()
+
+
+def standalone_job(package, horizons, tmp_path):
+    root = tmp_path / "job with spaces"
+    (root / "simulations").mkdir(parents=True)
+    (root / "horizons").mkdir()
+    for path in [package, package.with_suffix(".h5")]:
+        (root / "simulations" / path.name).write_bytes(path.read_bytes())
+    for name, path in zip(["z_top.xyz", "a_base.xyz"], horizons):
+        (root / "horizons" / name).write_bytes(path.read_bytes())
+    return root
+
+
+def test_standalone_conversion_publishes_only_fitted_grids(package, horizons, tmp_path):
+    job = standalone_job(package, horizons, tmp_path)
+    manifest = convert(job, "Gassum")
+    output = job / "output/grdecl"
+    assert {p.name for p in output.iterdir()} == {
+        "Gassum_sim_1.GRDECL",
+        "manifest.json",
+    }
+    grid = load_grid(output / "Gassum_sim_1.GRDECL")
+    np.testing.assert_allclose(grid.corners[0, 0, 0, 0, 2], 2000)
+    assert Path(manifest["models"][0]["fitted"]).is_file()
+    assert manifest["models"][0]["original"] is None
+    assert manifest["models"][0]["arrays"] is None
+    assert Path(manifest["top"]["path"]).name == "z_top.xyz"
+    assert not list(output.parent.glob(".depth-fit-*"))
+    with pytest.raises(ValueError, match="already exists"):
+        convert(job, "Other")
+
+
+def test_standalone_failed_fit_does_not_publish_outputs(package, horizons, tmp_path):
+    job = standalone_job(package, horizons, tmp_path)
+    np.savetxt(
+        job / "horizons/a_base.xyz",
+        [[0, 0, 1000], [200, 0, 3000], [0, 200, 3000], [200, 200, 3000]],
+    )
+    with pytest.raises(ValueError, match="cross or touch"):
+        convert(job, "Gassum")
+    assert not (job / "output/grdecl").exists()
+
+
+@pytest.mark.parametrize("method", ["zip", "tar.xz", "tar"])
+def test_standalone_compression_roundtrip(package, horizons, tmp_path, method):
+    job = standalone_job(package, horizons, tmp_path)
+    convert(job, "Gassum")
+    folder = job / "output/grdecl"
+    result = compress(folder, method)
+    if method == "zip":
+        with zipfile.ZipFile(result["path"]) as archive:
+            contents = {name: archive.read(name) for name in archive.namelist()}
+    else:
+        with tarfile.open(result["path"]) as archive:
+            contents = {
+                member.name: archive.extractfile(member).read()
+                for member in archive.getmembers()
+            }
+    assert set(contents) == {"Gassum_sim_1.GRDECL", "manifest.json"}
+    for name, content in contents.items():
+        assert content == (folder / name).read_bytes()
+    with pytest.raises(ValueError, match="already exists"):
+        compress(folder, method)
+    assert not list(folder.parent.glob(".compress-*"))
+
+
+def test_standalone_compression_cleans_up_failed_archive(
+    package, horizons, tmp_path, monkeypatch
+):
+    job = standalone_job(package, horizons, tmp_path)
+    convert(job, "Gassum")
+
+    def fail(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(zipfile.ZipFile, "write", fail)
+    with pytest.raises(OSError, match="disk full"):
+        compress(job / "output/grdecl")
+    assert not (job / "output/grdecl.zip").exists()
+    assert not list((job / "output").glob(".compress-*"))
+
+
+def test_distributed_scripts_run_without_dashboard_or_repository(
+    package, horizons, tmp_path
+):
+    job = standalone_job(package, horizons, tmp_path)
+    bundle = tmp_path / "standalone bundle"
+    bundle.mkdir()
+    scripts = Path(__file__).resolve().parents[1] / "scripts"
+    for name in [
+        "convert_resqml_to_grdecl.py",
+        "compress_grdecl.py",
+        "depth_preprocessing.py",
+    ]:
+        (bundle / name).write_bytes((scripts / name).read_bytes())
+    commands = [
+        ["convert_resqml_to_grdecl.py", "--project", str(job), "--name", "Example"],
+        ["compress_grdecl.py", str(job / "output/grdecl"), "--format", "zip"],
+    ]
+    for command in commands:
+        result = subprocess.run(
+            [sys.executable, *command],
+            check=False,
+            cwd=bundle,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        assert result.returncode == 0, result.stderr
+        assert "Complete:" in result.stdout
+    assert (job / "output/grdecl/Example_sim_1.GRDECL").exists()
+    assert (job / "output/grdecl.zip").exists()
+    result = subprocess.run(
+        [
+            sys.executable,
+            "convert_resqml_to_grdecl.py",
+            "--name",
+            "Example",
+            "--project",
+            str(job),
+        ],
+        check=False,
+        cwd=bundle,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode == 1 and "Output already exists" in result.stderr

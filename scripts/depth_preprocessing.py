@@ -18,7 +18,6 @@ from pathlib import Path
 
 import h5py
 import numpy as np
-from grdecl_mesh import Grid
 from scipy.interpolate import LinearNDInterpolator, RegularGridInterpolator
 
 
@@ -306,6 +305,8 @@ def read_resqml(row):
 
 
 def grid_from_nodes(nodes, active):
+    from grdecl_mesh import Grid
+
     nk, nj, ni = active.shape
     corners = np.empty((nk, nj, ni, 8, 3))
     for dk in range(2):
@@ -459,12 +460,21 @@ def prepare_batch(
     horizon_unit="m",
     positive_down=True,
     progress=None,
+    write_previews=True,
+    name_prefix=None,
 ):
     """Validate/write a complete batch in a fresh staging folder, then return manifest.
 
     Nothing is installed in the workflow source folder until the UI handoff.
     """
     output = Path(output).resolve()
+    names = (
+        export_names(
+            {"models": [{**row, "source_epc": row["epc"]} for row in rows]}, name_prefix
+        )
+        if name_prefix is not None
+        else None
+    )
     # Inspect all selected HDF references before writing any grid outputs.
     for index, row in enumerate(rows):
         if progress:
@@ -495,19 +505,25 @@ def prepare_batch(
         report(2, "stretching and squeezing layers")
         fitted = fit_depth(nodes, top, base)
         stem = re.sub("[^a-zA-Z0-9_-]", "_", Path(row["epc"]).stem) + "_" + row["uuid"]
-        original = output / (stem + "_depositional.GRDECL")
-        present = output / (stem + "_present_day.GRDECL")
-        report(3, "writing GRDECL outputs in metres")
-        write_grdecl(original, nodes, props, active)
-        write_grdecl(present, fitted, props, active)
-        report(4, "saving preview arrays")
-        np.savez_compressed(
-            output / (stem + ".npz"),
-            original=nodes,
-            fitted=fitted,
-            active=active,
-            **props,
+        original = output / (stem + "_depositional.GRDECL") if write_previews else None
+        present = output / (
+            names[index] if names is not None else stem + "_present_day.GRDECL"
         )
+        report(3, "writing GRDECL outputs in metres")
+        if write_previews:
+            write_grdecl(original, nodes, props, active)
+        write_grdecl(present, fitted, props, active)
+        report(
+            4, "saving preview arrays" if write_previews else "finalizing grid metadata"
+        )
+        if write_previews:
+            np.savez_compressed(
+                output / (stem + ".npz"),
+                original=nodes,
+                fitted=fitted,
+                active=active,
+                **props,
+            )
         records.append(
             {
                 "title": row["title"],
@@ -515,9 +531,9 @@ def prepare_batch(
                 "source_uuid": row["uuid"],
                 "hdf_reference_fixes": row.get("hdf_reference_fixes", {}),
                 "shape": row["shape"],
-                "original": str(original),
+                "original": str(original) if original else None,
                 "fitted": str(present),
-                "arrays": str(output / (stem + ".npz")),
+                "arrays": str(output / (stem + ".npz")) if write_previews else None,
                 "k_reversed": metadata["k_reversed"],
                 "source_xy_unit": row["crs"]["ProjectedUom"],
                 "source_depth_unit": row["crs"]["VerticalUom"],

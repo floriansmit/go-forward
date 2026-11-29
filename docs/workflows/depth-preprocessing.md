@@ -3,6 +3,12 @@
 The **Pre-processing** tab starts the MVP, Siliciclastics and Carbonates workflows.
 It imports RESQML packages and fits their grid geometry between two depth horizons.
 
+For a terminal-only workflow without Streamlit, see the repository's
+`standalone/README.md`, `scripts/convert_resqml_to_grdecl.py` and
+`scripts/compress_grdecl.py`. The converter shares the same fitting engine and
+needs only NumPy, SciPy and h5py; the compression script uses Python's standard
+library. Standalone conversion writes fitted grids only, without dashboard previews.
+
 1. Upload `.epc` files together with their matching `.h5`/`.hdf5` companions,
    then save the uploaded files. Multiple packages can be loaded together. On the
    desktop, local file paths can be added instead of uploading large HDF files.

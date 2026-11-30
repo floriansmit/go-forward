@@ -139,6 +139,11 @@ def test_dashboard_cells_default_and_controls(tmp_path, mini_grdecl_path, monkey
     assert not app.exception
     assert not app.error
     assert any("selected active cells" in c.value for c in app.caption)
+    next(r for r in app.radio if r.label == "View").set_value("Cross-plot").run()
+    assert not app.exception
+    assert any(s.label == "X property" for s in app.selectbox)
+    assert any("available active cells" in c.value for c in app.caption)
+    next(r for r in app.radio if r.label == "View").set_value("3D viewer").run()
     app.multiselect(
         key=next(s.key for s in app.multiselect if s.label == "Visible facies")
     ).set_value([]).run()

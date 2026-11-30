@@ -3,6 +3,13 @@
 The **Pre-processing** tab starts the MVP, Siliciclastics and Carbonates workflows.
 It imports RESQML packages and fits their grid geometry between two depth horizons.
 
+Open **Property cross-plot** below the depositional-grid preview and enable
+**Show property cross-plot** to compare imported properties before fitting.
+You can colour by facies, filter a bathymetry interval, compare flow thresholds,
+and download all matching cell values. Only properties included in the RESQML
+export are offered; Water must be exported from DionisosFlow to compare it.
+These controls run independently of the 3D preview.
+
 For a terminal-only workflow without Streamlit, see the repository's
 `standalone/README.md`, `scripts/convert_resqml_to_grdecl.py` and
 `scripts/compress_grdecl.py`. The converter shares the same fitting engine and

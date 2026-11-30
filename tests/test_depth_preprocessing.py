@@ -295,6 +295,11 @@ def test_preprocessing_workflow_fit_preview_and_install(
     assert not app.exception
     assert app.tabs[0].label == "Pre-processing"
     assert not app.error, [e.value for e in app.error]
+    next(c for c in app.checkbox if c.label == "Show property cross-plot").check().run()
+    assert not app.exception and not app.error
+    assert any(s.label == "X property" for s in app.selectbox)
+    assert any("available active cells" in c.value for c in app.caption)
+    next(c for c in app.checkbox if c.label == "Show property cross-plot").uncheck().run()
     if profile == "MVP":
         assert any(
             "1 incomplete or unreadable packages skipped" in w.value

@@ -36,6 +36,19 @@ DionisosFlow import or any T>Map append-back approach.
 
 ### Interactive grid-cell viewer
 
+Choose **Cross-plot** in the shared viewer to compare two properties from the
+same cells. Select the axes and colour property, filter facies or a numeric
+range (for example, Bathymetry 0–10), and optionally add threshold lines.
+Linear, logarithmic and signed-log axes are available; signed log retains zero
+and negative values. Hover shows the original property values and cell indices.
+Drag to pan, scroll to zoom and double-click to reset.
+
+GRDECL comparisons use the full active grid, independently of point-preview
+sampling. Displays above 75,000 matching cells use a reproducible sample;
+counts, cell fractions and **Download matching cells (CSV)** use every match.
+Cell fractions are counts, not thickness-weighted proportions. Scalar units are
+used as stored. This view is shared by the MVP and Carbonates workflows too.
+
 Select the original or an augmented GRDECL in the Viewer to display its actual
 corner-point cells. The default **3D viewer** supports drag-to-orbit, scroll zoom
 and hover inspection of I/J/K, CellIndex and the selected property. **Grid display**

@@ -3160,7 +3160,40 @@ def visualization_panel(
     # Check if we have cell polygon data
     has_cells = all(col in df.columns for col in ["X0", "Y0", "X1", "Y1", "X2", "Y2", "X3", "Y3"])
     
-    view = st.radio("View", ["Map viewer", "Cross-section", "3D viewer", "Data table"], index=2 if grdecl_path else 0, horizontal=True, key=f"{key}_view")
+    view = st.radio("View", ["Map viewer", "Cross-section", "3D viewer", "Cross-plot", "Data table"], index=2 if grdecl_path else 0, horizontal=True, key=f"{key}_view")
+    if view == "Cross-plot":
+        from property_crossplot import render_crossplot
+
+        style = {
+            "palette_reader": read_facies_config,
+            "facies_label": facies_label,
+            "default_colour": default_facies_color,
+        }
+        numeric = [
+            c for c in df
+            if pd.api.types.is_numeric_dtype(df[c])
+            and c not in {"CellIndex", "I", "J", "K"}
+            and not c.startswith(("X", "Y", "Z"))
+        ]
+        if grdecl_path is not None and Path(grdecl_path).is_file():
+            from grid_viewer import render_grid_crossplot
+
+            geometry = {"SPECGRID", "COORD", "ZCORN", "MAPAXES", "ACTNUM", "GRIDUNIT", "MAPUNITS", "NOECHO", "ECHO", "INCLUDE"}
+            names = list(dict.fromkeys([
+                c for c in keyword_candidates(Path(grdecl_path))
+                if c.upper() not in geometry
+            ] + numeric))
+            render_grid_crossplot(
+                grdecl_path, df, names, key + "_crossplot",
+                values_from_table=dynamic_continuous_scale, **style,
+            )
+        else:
+            def table_frame(wanted):
+                columns = dict.fromkeys(["CellIndex", "I", "J", "K", *wanted])
+                return df[[c for c in columns if c in df]].copy()
+
+            render_crossplot(numeric, table_frame, key + "_crossplot", **style)
+        return
     # A real GRDECL uses full-resolution corner-point surfaces. Pointsets
     # retain the existing point views, even if they carry I/J/K columns.
     if grdecl_path is not None and Path(grdecl_path).is_file() and view != "Data table":

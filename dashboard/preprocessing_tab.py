@@ -554,6 +554,18 @@ def render_preprocessing_tab(
     except (ValueError, OSError, KeyError) as exc:
         st.error(f"Source preview: {exc}")
         return
+    with st.expander("Property cross-plot"):
+        if st.checkbox("Show property cross-plot", key=prefix + "show_crossplot"):
+            from property_crossplot import cell_frame, render_crossplot
+
+            render_crossplot(
+                list(props),
+                lambda wanted: cell_frame(active, {name: props[name] for name in wanted}),
+                prefix + "crossplot:" + rows[preview_index]["uuid"],
+                palette_reader=palette_reader,
+                facies_label=facies_label,
+                default_colour=default_colour,
+            )
     spacing_i = float(
         np.median(np.linalg.norm(np.diff(nodes[0, ..., :2], axis=1), axis=-1))
     )

@@ -18,6 +18,31 @@ def cached_property(path, mtime_ns, size, keyword, shape):
     return load_property(path, keyword, shape)
 
 
+def render_grid_crossplot(path, df, names, key, *, values_from_table=False, **style):
+    from property_crossplot import cell_frame, linked_property, render_crossplot
+
+    path = Path(path)
+    stamp = path.stat()
+    grid = cached_grid(str(path), stamp.st_mtime_ns, stamp.st_size)
+
+    def load_frame(wanted):
+        properties = {}
+        for name in wanted:
+            values = None
+            if not values_from_table or name not in df:
+                values = cached_property(
+                    str(path), stamp.st_mtime_ns, stamp.st_size, name, grid.shape
+                )
+            if values is None:
+                values = linked_property(df, name, grid.shape)
+            if values is None:
+                raise ValueError(f"{name}: no cell-linked values are available")
+            properties[name] = values
+        return cell_frame(grid.active, properties)
+
+    render_crossplot(names, load_frame, key, **style)
+
+
 def render_grid_viewer(
     path,
     df,

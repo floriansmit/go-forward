@@ -25,17 +25,18 @@ Crystalline environments skip porous sedimentary burial diagenesis entirely. The
 
 ---
 
-## 2. Direct Geomechanical Parameter Assignment
+## 2. Geomechanical Parameter Assignment
 
-In Tab 4 of the dashboard, mechanical parameters are directly mapped per integer `RockType` or `Lithology` code:
-- Reference Young's Modulus ($E_{\text{ref}}$ in GPa).
-- Poisson's Ratio ($\nu$).
-- Friction Coefficient ($\mu$) and Cohesion ($C$).
-- Critical Fracture Energy ($G_c$ or $K_{Ic}$).
-- In-situ stress gradients and fluid pressure.
+In the **FFM Geomech preparation** tab (Tab 2 in the Crystalline rocks profile), mechanical parameters are assigned per integer `RockType` or `Lithology` code using the `crystalline_compact_framework` critical-porosity starting curve together with a selected porosity property (or the optional depth-compaction fallback where porosity is absent):
+- Reference Young's Modulus ($E_{\text{ref}}$ in GPa, starting default `60 GPa`).
+- Poisson's Ratio ($\nu$, starting default `0.24`).
+- Friction Coefficient ($\mu$, starting default `0.65`) and Critical Fracture Energy ($G_c$, starting default `100 J/m²`).
+- Cohesion ($C$) and Tensile Strength ($T$) are stored in `geomechanics_config.json` for documentation and future DFM use (the current DFM executable inputs written to GRDECL are `YoungsModulus_Pa`, `PoissonsRatio`, `FrictionCoefficient`, `FractureEnergy_J_m2`, `DFNPorosity`, `DFNEffectiveStress_MPa`, `GeomechSource`, and optional `DIPAZIMUTH`).
+
+**Roadmap:** Direct rock-type-only mechanical assignment without requiring a porosity keyword, crystalline-specific depth/damage laws, and forwarding Cohesion/Tensile inputs to DFM are planned future enhancements.
 
 ---
 
 ## 3. DFM Generator Execution
 
-The generated `YoungsModulus_Pa`, `PoissonsRatio`, `FrictionCoefficient`, and `FractureEnergy_J_m2` properties are ingested by `DFMGenerator_GRDECL.exe` to simulate natural fracture networks under regional far-field tectonic stress regimes.
+The generated `YoungsModulus_Pa`, `PoissonsRatio`, `FrictionCoefficient`, `FractureEnergy_J_m2`, `DFNPorosity`, and `DFNEffectiveStress_MPa` properties are ingested by `DFMGenerator_GRDECL.exe` (via **FFM Run DFM**) to simulate natural fracture networks under regional far-field tectonic stress regimes.

@@ -16,7 +16,8 @@ Future official versions should be obtained from [JointFlow/DFMGenerator](https:
 
 ## Licence boundary
 
-- GO-Forward source code and documentation: [MIT License](../../LICENSE).
+- GO-Forward source code and documentation: [MIT License](https://github.com/floriansmit/go-forward/blob/main/LICENSE).
 - Bundled DFM Generator binary: Apache License 2.0, reproduced in `external-tools/DFMGenerator/LICENSE-Apache-2.0.txt`.
+- Bundled binary SHA-256: `6701A57EC1B546487EBAE2CDEB4690CE57FA75D8D2F72734512770590DB47967`.
 
-For the bundled binary's SHA-256 hash, attribution, and redistribution note, see [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md).
+For the full attribution and redistribution notice, see [THIRD_PARTY_NOTICES.md](https://github.com/floriansmit/go-forward/blob/main/THIRD_PARTY_NOTICES.md).

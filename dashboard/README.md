@@ -36,7 +36,7 @@ GRDECL grids are displayed by cell centre by default for performance. Map, cross
 
 MVP and siliciclastic profiles build 3D point sets with stable `CellIndex` identity. Import returned T>Map files in **FDM Append & View**; the dashboard identifies their source point set from provenance, filename, or matching information before append-back.
 
-**FFM Geomech preparation** writes the GRDECL properties required by the DFM executable, including `DFNPorosity`, `DFNEffectiveStress_MPa`, `YoungsModulus_Pa`, `PoissonsRatio`, `FrictionCoefficient`, `FractureEnergy_J_m2`, and optionally `DIPAZIMUTH`.
+**FFM Geomech preparation** writes the GRDECL properties required by the DFM executable, including `DFNPorosity`, `DFNEffectiveStress_MPa`, `YoungsModulus_Pa`, `PoissonsRatio`, `FrictionCoefficient`, `FractureEnergy_J_m2`, and optionally `DIPAZIMUTH` (in degrees clockwise from North; converted to radians during the **FFM Run DFM** hand-off).
 
 **FFM Run DFM** writes a reproducible run folder with copied input grid, configuration, manifest, status, log, and output. Use cropped runs first. Explicit fracture generation can take substantially longer than implicit-property calculations.
 

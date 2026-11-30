@@ -46,4 +46,6 @@ In the GO-Forward workflow, mineralogical volumes (calcite, dolomite, anhydrite,
 
 ## 3. Geomechanical Calibration & Fracture Modeling
 
-Carbonate mechanical behavior is parameterized using mineral-specific elastic moduli ($E_{\text{calcite}} \approx 70 - 80\text{ GPa}$, $E_{\text{dolomite}} \approx 90 - 110\text{ GPa}$) and calibrated critical porosity envelopes. Brittle reef crest and flank grainstones are predisposed to earlier jointing compared to ductile basinal marls.
+In the current implementation, **FFM Geomech preparation** uses the `carbonate_chalk_critical_porosity` critical-porosity baseline formula (default $\phi_c = 0.40$, $E_{\text{ref}} = 45\text{ GPa}$, with an optional mineral/cement multiplier) so facies-level starting values can be configured and calibrated per carbonate facies.
+
+**Roadmap:** Explicit mineral-mixing elastic moduli (e.g. calcite $E_{\text{calcite}} \approx 70 - 80\text{ GPa}$ and dolomite $E_{\text{dolomite}} \approx 90 - 110\text{ GPa}$), lithology-specific critical porosity envelopes (such as higher $\phi_c$ for chalks), and a dedicated GOLEM/PHREEQC schema + CellIndex re-append pipeline are planned future extensions. Brittle reef crest and flank grainstones are predisposed to earlier jointing compared to ductile basinal marls.

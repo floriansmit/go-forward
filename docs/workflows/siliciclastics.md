@@ -1,6 +1,8 @@
-# Siliciclastics Workflow (FSM $\to$ T>Map $\to$ DFM)
+# MVP & Siliciclastics Workflow (FSM $\to$ T>Map $\to$ DFM)
 
-The siliciclastics workflow models the evolution of clastic reservoirs from depositional basin filling through diagenesis to tectonic fracturing.
+The **MVP** and **Siliciclastics** profiles model clastic reservoirs from depositional basin filling through T>Map diagenesis:
+- **MVP (`_mvp`)** exposes the full five-stage chain in the dashboard: **FSM → FDM (GRDECL → 3D points)**, **FDM Append & View**, **FFM Geomech preparation**, **FFM Run DFM**, and **FFM View results**.
+- **Siliciclastics (`_siliciclastics`)** focuses on the T>Map roundtrip (**FSM → FDM** and **FDM Append & View**) followed by a **Fault Seal Analysis** placeholder, hiding the downstream FFM geomechanics and DFM tabs.
 
 ```mermaid
 graph TD
@@ -57,14 +59,18 @@ $$E = E_{\text{ref}} \left(\max\left(0, 1 - \frac{\phi}{\phi_c}\right)\right)^m 
 - $\sigma'$: Effective stress (MPa).
 
 ### Shale Compaction & Stiffening Model
-Empirical exponential stiffening with porosity reduction:
+Empirical exponential stiffening with porosity reduction and optional effective-stress stiffening (`shale_porosity_stress`; cement is not applied):
 
-$$E = E_{\text{ref}} e^{-m \phi}$$
+$$E = E_{\text{ref}} e^{-m \phi} \left(1 + s_f \frac{\sigma'}{\sigma'_{\text{ref}}}\right)$$
+
+By default $s_f = 0$ unless a non-zero stress factor is configured.
 
 ### Top-Horizon Dip Azimuth Calculation
-Local down-dip azimuth $\theta$ is derived by fitting a Gaussian-weighted local plane to the model-top depth:
+Local down-dip azimuth $\theta$ is derived by fitting a Gaussian-weighted local plane to the model-top depth and written to the geomechanics GRDECL in degrees clockwise from North:
 
 $$\theta = \text{atan2}\left(\frac{\partial z_{\text{depth}}}{\partial x}, \frac{\partial z_{\text{depth}}}{\partial y}\right) \pmod{360^\circ}$$
+
+During the DFM hand-off in **FFM Run DFM**, `crop_grdecl.py --dipazimuth-degrees-to-radians` optionally converts `DIPAZIMUTH` to radians for the executable input grid.
 
 ---
 

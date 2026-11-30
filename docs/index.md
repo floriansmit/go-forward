@@ -26,10 +26,11 @@ graph LR
 
 - **Multi-Realization Uncertainty Handling:** Four alternative realization strategies (**Best-fit**, **Union**, **Control**, and **Uber**) tailored to computational budgets and uncertainty envelopes.
 - **Dynamic Facies Discovery:** Automatic discovery of integer facies and rock-type codes with project-specific labels, colors, and diagenetic metadata.
-- **Three Geological Profiles:**
-    - **Siliciclastics (MVP):** Full T>Map diagenesis loop and empirical geomechanics.
-    - **Carbonates:** Stratigraphic boundstone/packstone models with diagenetic handoffs.
-    - **Crystalline Rocks:** Direct rock-type lithological mapping to DFM fracture modeling.
+- **Four Workflow Profiles:**
+    - **MVP:** Full integrated FSM → T>Map diagenesis → empirical geomechanics → DFM fracture modelling loop.
+    - **Siliciclastics:** Production-oriented T>Map diagenesis roundtrip with a Fault Seal Analysis placeholder.
+    - **Carbonates:** Stratigraphic boundstone/packstone models with scaffolded GOLEM/PHREEQC diagenetic handoffs and DFM.
+    - **Crystalline Rocks:** Direct rock-type lithological inspection, geomechanics preparation, and DFM fracture modelling.
 - **Interactive Streamlit Dashboard:** Visual 2D/3D map and cross-section inspection, facies editor, K-layer meshes, DFN configuration builder, and live process runner.
 - **Batch Scripting & CI:** Python CLI scripts and automated pytest testing suite for reproducible pipeline execution.
 

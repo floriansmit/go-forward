@@ -14,34 +14,36 @@ data/
 
 ---
 
-## The Three Workflow Profiles
+## The Four Workflow Profiles
 
-| Profile | Domain / Use Case | Diagenesis Stage | Mechanical Classification |
-| :--- | :--- | :--- | :--- |
-| **Siliciclastics (MVP)** | Sandstones, shales, deltaic systems (e.g. Gassum Fm) | T>Map 3D point set roundtrip (Best-fit, Union, Control, Uber) | Facies-based critical porosity / shale compaction |
-| **Carbonates** | Reef complexes, shoals, carbonate platforms | Direct DionisosFlow mineralogy or reactive transport handoff | Carbonate rock physics & boundstone frameworks |
-| **Crystalline rocks** | Granite plutons, basement gneisses, shear zones | Skipped (diagenesis not applicable) | Direct `RockType` / `Lithology` assignment |
+| Profile | Folder Suffix | Domain / Use Case | Diagenesis Stage | Downstream FFM / Analysis |
+| :--- | :--- | :--- | :--- | :--- |
+| **MVP** | `_mvp` | Integrated clastic demonstrator (e.g. Gassum Fm, 5 realizations) | T>Map 3D point set roundtrip (Best-fit, Union, Control, Uber) | Full FFM Geomech preparation, FFM Run DFM, and FFM View results |
+| **Siliciclastics** | `_siliciclastics` | Production-oriented clastic T>Map handoff | T>Map 3D point set roundtrip (Best-fit, Union, Control, Uber) | Fault Seal Analysis placeholder (FFM/DFM tabs hidden) |
+| **Carbonates** | `_carbonates` | Reef complexes, shoals, carbonate platforms | Scaffolded finite-element mesh & GOLEM/PHREEQC handoff (or direct DionisosFlow properties) | FFM Geomech preparation, FFM Run DFM, and FFM View results |
+| **Crystalline rocks** | `_crystalline` | Granite plutons, basement gneisses, shear zones | Skipped (diagenesis not applicable) | Direct `RockType` / `Lithology` geomechanics preparation, FFM Run DFM, and FFM View results |
 
 ---
 
 ## Project Configuration Format
 
-`project_config.json` records the active rock profile:
+`project_config.json` records the active rock profile (`"MVP"`, `"Siliciclastics"`, `"Carbonates"`, or `"Crystalline rocks"`):
 
 ```json
 {
   "project_name": "MVP_Gassum_mvp",
-  "workflow_profile": "Siliciclastics (MVP)",
+  "workflow_profile": "MVP",
   "workflow_suffix": "mvp"
 }
 ```
 
 When switching projects in the Streamlit dashboard sidebar, the dashboard dynamically adapts the visible tabs:
-- For **Siliciclastics**, Tabs 1–3 expose the full T>Map export and append pipeline.
-- For **Carbonates**, Tabs 1–3 present finite-element mesh preparation and mineralogy imports.
-- For **Crystalline Rocks**, diagenesis tabs are hidden, routing directly from rock classification to geomechanics and fracture modeling.
+- For **MVP**, all five integrated stages are visible: **FSM → FDM (GRDECL → 3D points)**, **FDM Append & View**, **FFM Geomech preparation**, **FFM Run DFM**, and **FFM View results**.
+- For **Siliciclastics**, **FSM → FDM (GRDECL → 3D points)** and **FDM Append & View** expose the T>Map roundtrip, followed by the **Fault Seal Analysis** placeholder (FFM geomechanics and DFM tabs are hidden).
+- For **Carbonates**, **FSM GRDECL → Mesh** and **FDM Carbonate Diagenesis** scaffold finite-element mesh preparation and GOLEM/PHREEQC imports, followed by **FFM Geomech preparation**, **FFM Run DFM**, and **FFM View results**.
+- For **Crystalline rocks**, diagenesis tabs are omitted, routing directly from **GRDECL Inspect** to **FFM Geomech preparation**, **FFM Run DFM**, and **FFM View results**.
 
-### Siliciclastics Profile (Gassum Formation)
+### MVP & Siliciclastics Profile (Gassum Formation)
 ![Siliciclastics Profile](../assets/images/siliciclastics_tab1_prepare.png)
 
 ### Carbonates Profile (Reef Demo)

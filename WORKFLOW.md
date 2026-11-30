@@ -68,9 +68,9 @@ The dashboard route is:
 
 1. **FSM → FDM (GRDECL → 3D points):** choose source models and a Best-fit, Union, Control, or Uber approach, then create 3D point sets.
 2. **FDM Append & View:** send the `01_*` point sets to T>Map, import its returned point-set files into the matching `02_*` folder, inspect them, then append the returned properties to GRDECL.
-3. **FFM Geomech preparation:** assign geomechanical properties to the augmented GRDECL.
-4. **FFM Run DFM:** create a reproducible DFM Generator run.
-5. **FFM View results:** inspect implicit properties and, where produced, explicit fracture output.
+3. **FFM Geomech preparation** *(MVP profile; Siliciclastics shows the Fault Seal Analysis placeholder instead)*: assign geomechanical properties to the augmented GRDECL.
+4. **FFM Run DFM** *(MVP profile)*: create a reproducible DFM Generator run.
+5. **FFM View results** *(MVP profile)*: inspect implicit properties and, where produced, explicit fracture output.
 
 ### CellIndex and returned T>Map data
 
@@ -112,14 +112,14 @@ $Out = ".\data\$Project"
 
 # 1. Union: one point-set family per facies across selected realizations.
 uv run python .\scripts\build_multi_realizations_grdecls_to_union_pointsets.py `
-  --grdecl-dir $SourceDir --output-dir "$Out\Multi-realization Union approach\01_union_pointsets_by_facies" `
+  --grdecl-dir $SourceDir --output-dir "$Out\Multi-realization union approach\01_union_pointsets_by_facies" `
   --property Facies --facies-config $Config --tmap-enabled-only
 
 # Put returned files in the matching 02_union_pointsets_with_tmap_data folder.
 uv run python .\scripts\append_multi_realizations_union_tmap_to_grdecls.py `
   --grdecl-dir $SourceDir `
-  --pointset-dir "$Out\Multi-realization Union approach\02_union_pointsets_with_tmap_data" `
-  --output-dir "$Out\Multi-realization Union approach\03_augmented_grdecls_from_union_interpolation"
+  --pointset-dir "$Out\Multi-realization union approach\02_union_pointsets_with_tmap_data" `
+  --output-dir "$Out\Multi-realization union approach\03_augmented_grdecls_from_union_lookup"
 
 # 2. Control: top and base of every selected facies envelope, plus points at the chosen vertical interval.
 uv run python .\scripts\build_multi_realizations_grdecls_to_control_pointsets.py `
@@ -140,7 +140,7 @@ uv run python .\scripts\build_multi_realizations_grdecls_to_uber_pointsets.py `
 uv run python .\scripts\append_multi_realizations_uber_tmap_to_grdecls.py `
   --grdecl-dir $SourceDir `
   --pointset-dir "$Out\Multi-realization Uber approach\02_uber_pointsets_with_tmap_data" `
-  --output-dir "$Out\Multi-realization Uber approach\03_augmented_grdecls_from_uber_interpolation" `
+  --output-dir "$Out\Multi-realization Uber approach\03_augmented_grdecls_from_uber_lookup" `
   --property Facies
 ```
 
@@ -187,7 +187,7 @@ Crystalline projects do not use 3D point conversion or a T>Map handoff. Use Rock
 
 ## 7. FFM geomechanics and DFM Generator
 
-In **FFM Geomech preparation**, choose the augmented or direct source GRDECL and property inputs. The dashboard writes DFM-ready properties, including Young’s modulus in Pa, Poisson’s ratio, friction coefficient, fracture energy, effective stress, and optional `DIPAZIMUTH` in radians.
+In **FFM Geomech preparation**, choose the augmented or direct source GRDECL and property inputs. The dashboard writes DFM-ready properties, including Young’s modulus in Pa, Poisson’s ratio, friction coefficient, fracture energy, effective stress, and optional `DIPAZIMUTH` in degrees clockwise from North (which **FFM Run DFM** optionally converts to radians during the DFM crop/hand-off via `crop_grdecl.py --dipazimuth-degrees-to-radians`).
 
 Use **FFM Run DFM** to create a separate run folder under the current approach’s `05_DFM_generator_runs` directory. It copies the input grid, writes the configuration and manifest, records a log and status, and preserves generated output. Start with a cropped run and implicit output before requesting an expensive explicit fracture calculation.
 

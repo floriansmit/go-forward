@@ -6,9 +6,8 @@ import math
 import re
 from pathlib import Path
 
-from grdecl_utils import grdecl_cell_centers, tokenize_grdecl
 from facies_config import DEFAULT_CONFIG_PATH, facies_label
-
+from grdecl_utils import grdecl_cell_centers, tokenize_grdecl
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_GRDECL_DIR = ROOT / "data" / "MVP_Gassum_mvp" / "original_grdecl"
@@ -36,7 +35,17 @@ def facies_values(path: Path, keyword: str) -> set[int]:
     return expanded
 
 
+def validate_spacing(spacing: float) -> float:
+    if not math.isfinite(spacing) or spacing <= 0:
+        raise ValueError(f"vertical spacing must be a positive number of metres, got {spacing!r}")
+    return spacing
+
+
 def choose_spacing(bounds: list[tuple[float, float]], n_facies: int, choices: list[float], max_total_points: int) -> float:
+    if not choices:
+        raise ValueError("at least one vertical spacing choice is required")
+    for spacing in choices:
+        validate_spacing(spacing)
     for spacing in sorted(choices):
         count = sum(len(z_levels(bottom, top, spacing)) for bottom, top in bounds) * n_facies
         if count <= max_total_points:
@@ -45,6 +54,11 @@ def choose_spacing(bounds: list[tuple[float, float]], n_facies: int, choices: li
 
 
 def z_levels(z_min: float, z_max: float, spacing: float) -> list[float]:
+    validate_spacing(spacing)
+    # Zero-thickness (pinched-out) columns collapse to a single level; this
+    # mirrors control_levels() and avoids degenerate sampling.
+    if abs(z_max - z_min) < 1e-9:
+        return [z_max]
     levels = [z_max]
     z = z_max - spacing
     while z > z_min:
@@ -79,7 +93,7 @@ def main() -> None:
         raise SystemExit(f"No GRDECL files found in {args.grdecl_dir}")
     enabled = tmap_enabled_facies(args.facies_config) if args.tmap_enabled_only else None
 
-    nx, ny, nz = grid_dimensions(grdecls[0])
+    nx, ny, _nz = grid_dimensions(grdecls[0])
     first_centers = grdecl_cell_centers(grdecls[0])
     xy_points = [(first_centers[j * nx + i][0], first_centers[j * nx + i][1]) for j in range(ny) for i in range(nx)]
 
@@ -100,7 +114,7 @@ def main() -> None:
         choices = [float(value) for value in args.spacing_choices.split(",")]
         spacing = choose_spacing(bounds, len(all_facies), choices, args.max_total_points)
     else:
-        spacing = float(args.vertical_spacing)
+        spacing = validate_spacing(float(args.vertical_spacing))
     levels_by_column = [z_levels(bottom, top, spacing) for bottom, top in bounds]
 
     args.output_dir.mkdir(parents=True, exist_ok=True)

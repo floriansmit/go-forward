@@ -12,7 +12,6 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-
 ROOT = Path(__file__).resolve().parents[1]
 DATA_ROOT = ROOT / "data"
 ORIGINAL_GRDECL_FOLDER = "original_grdecl"
@@ -56,7 +55,10 @@ def write_model(path: Path, kind: str) -> None:
         boundary = (kk + 1) // 2
         for jj in range(2 * ny):
             for ii in range(2 * nx):
-                top = top_depth(ii / 2, jj / 2, nx, ny, kind)
+                # Corner ii of the 2*nx corner row sits on pillar (ii + 1) // 2,
+                # i.e. the same pillar COORD uses, so neighbouring cells share
+                # their face depths (no artificial micro-faults).
+                top = top_depth((ii + 1) // 2, (jj + 1) // 2, nx, ny, kind)
                 zcorn.append(top + boundary * layer_thickness)
 
     classes: list[int] = []

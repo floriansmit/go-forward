@@ -15,7 +15,6 @@ from pathlib import Path
 
 from grdecl_utils import grdecl_cell_centers, path_for_io, tokenize_grdecl
 
-
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_GRDECL = ROOT / "data" / "MVP_Gassum_mvp" / "original_grdecl" / "gassum_base.grdecl"
 DEFAULT_EXPORT = ROOT / "reference_examples" / "tmap_example" / "gassum_base_tmap.txt"
@@ -67,9 +66,12 @@ def match_cell_indices(
     tolerance: float,
     require_facies_match: bool,
 ) -> tuple[list[int], float, int]:
+    # The 3x3x3 neighbourhood search only covers one bucket edge, so the bucket
+    # must be at least as large as the tolerance (e.g. --tolerance 0.5 works).
+    bucket_size = max(float(tolerance), 1e-6)
     buckets: dict[tuple[int, int, int], list[int]] = defaultdict(list)
     for cell_index, (x, y, z) in enumerate(centers):
-        buckets[bucket_key(x, y, z)].append(cell_index)
+        buckets[bucket_key(x, y, z, bucket_size)].append(cell_index)
 
     assigned: set[int] = set()
     matched: list[int] = []
@@ -79,7 +81,7 @@ def match_cell_indices(
     for row_number, row in enumerate(exported_rows, start=1):
         x, y, z = float(row[x_index]), float(row[y_index]), float(row[z_index])
         facies = int(float(row[facies_index]))
-        base = bucket_key(x, y, z)
+        base = bucket_key(x, y, z, bucket_size)
         best: tuple[float, int] | None = None
         for dx in (-1, 0, 1):
             for dy in (-1, 0, 1):
@@ -113,8 +115,7 @@ def write_complete_pointset(path: Path, centers: list[tuple[float, float, float]
         out.write("# CellIndex is zero-based in GRDECL K, J, I traversal order.\n")
         out.write("# Unit in X and Y direction: m\n# Unit in depth: m\n")
         out.write("VERSION 1\nBEGIN HEADER\nX\nY\nZ\nINT,Facies\nINT,CellIndex\nEND HEADER\n")
-        for cell_index, ((x, y, z), facies) in enumerate(zip(centers, facies_values)):
-            out.write(f"{x:.2f} {y:.2f} {z:.2f} {facies} {cell_index}\n")
+        out.writelines(f"{x:.2f} {y:.2f} {z:.2f} {facies} {cell_index}\n" for cell_index, ((x, y, z), facies) in enumerate(zip(centers, facies_values)))
 
 
 def write_handoff_spec(path: Path) -> None:

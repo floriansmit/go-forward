@@ -7,7 +7,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-
 ROOT = Path(__file__).resolve().parent
 
 
@@ -106,7 +105,7 @@ def main() -> int:
         run(["scripts/build_multi_realizations_grdecls_to_uber_pointsets.py", "--grdecl-dir", str(source_dir), "--output-dir", str(points), "--property", facies_property, "--vertical-spacing", str(args.uber_vertical_spacing), "--facies-config", str(facies_config), "--tmap-enabled-only"], args.dry_run)
         run(["scripts/generate_synthetic_tmap_data.py", "--source-dir", str(points), "--output-dir", str(returned), "--glob", "uber_facies_*", "--property-profile", args.property_profile], args.dry_run)
         run(["scripts/append_multi_realizations_uber_tmap_to_grdecls.py", "--grdecl-dir", str(source_dir), "--pointset-dir", str(returned), "--output-dir", str(augmented), "--property", facies_property], args.dry_run)
-        run(["scripts/write_petrel_standard_uber_grdecls.py", "--grdecl-dir", str(source_dir), "--pointset-dir", str(returned), "--output-dir", str(petrel)], args.dry_run)
+        run(["scripts/write_petrel_standard_uber_grdecls.py", "--grdecl-dir", str(source_dir), "--pointset-dir", str(returned), "--output-dir", str(petrel), "--property", facies_property], args.dry_run)
 
     print("\nCompleted synthetic output generation." if not args.dry_run else "\nDry run complete; no files were written.")
     return 0

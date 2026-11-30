@@ -4,9 +4,11 @@ import argparse
 import hashlib
 import math
 import re
+import shutil
 from collections import Counter
 from pathlib import Path
 
+from grdecl_utils import pointset_provenance
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE_DIR = ROOT / "data" / "MVP_Gassum_mvp" / "Best-fit approach" / "01_3d_points_from_original_grdecls"
@@ -70,6 +72,10 @@ FACIES = {
 }
 
 SUMMARY_STATS = ("mean", "stdev", "p10", "p25", "p50", "p75", "p90")
+# Template columns that are identity fields, not synthetic attributes.
+IDENTITY_KEYS = {"facies", "cellindex"}
+MANIFEST_SUFFIX = ".manifest.json"
+NON_POINTSET_SUFFIXES = {".md", ".xml", ".json", ".png", ".jpg", ".jpeg"}
 RESERVOIR_QUALITY_COLUMNS = {
     # DFN-preparation support fields. Their broad synthetic ranges are guided
     # by the supplied Geocosm P50 examples (quartz cement roughly a few vol %;
@@ -231,9 +237,13 @@ def source_data_lines(path: Path):
 
 
 def stat_value(mean: float, spread: float, suffix: str, lower: float, upper: float) -> float:
+    if suffix == "stdev":
+        # A spread is not on the variable's value scale, so it must not be
+        # clamped to the variable's [lower, upper] range (e.g. grain_sorting
+        # has lower=0.4, which would inflate a 0.18 stdev).  Only keep it >= 0.
+        return max(0.0, spread)
     values = {
         "mean": mean,
-        "stdev": spread,
         "p10": mean - 1.2816 * spread,
         "p25": mean - 0.6745 * spread,
         "p50": mean,
@@ -253,7 +263,7 @@ def split_stat(column_name: str) -> tuple[str, str] | None:
 
 def derived_means(x: float, y: float, z: float, facies: int, row_index: int) -> dict[str, tuple[float, float, float, float]]:
     depth = abs(z)
-    facies_name, phi_base, cement_base, clay_base, perm_base = FACIES.get(facies, FACIES[0])
+    _facies_name, phi_base, cement_base, clay_base, perm_base = FACIES.get(facies, FACIES[0])
     noise = stable_noise(round(x, 2), round(y, 2), round(z, 2), facies, row_index) - 0.5
     depth_norm = clamp((depth - 1200.0) / 2200.0, 0.0, 1.0)
 
@@ -326,7 +336,7 @@ def column_value(
     elif name == "overpressure_mpa":
         value = clamp(0.3 + 0.0012 * depth + 0.7 * noise, 0.0, 8.0)
     elif name == "permeability_geomean":
-        mean, spread, lower, upper = means["permeability"]
+        mean, _spread, lower, upper = means["permeability"]
         value = clamp(mean * 0.78, lower, upper)
     else:
         stat = split_stat(name)
@@ -350,6 +360,10 @@ def column_value(
 def write_pointset(source: Path, columns: list[str], output_dir: Path) -> int:
     target = output_dir / f"{source.name}_tmap_synthetic"
     passthrough_columns = source_header_columns(source)[4:]
+    # write_header() never emits template identity columns (Facies/CellIndex
+    # come from the source point set), so the data rows must skip them too or
+    # rows get more values than header columns.
+    property_columns = [column for column in columns[3:] if tmap_column_key(column) not in IDENTITY_KEYS]
     count = 0
     with target.open("w", encoding="utf-8", newline="\n") as out:
         write_header(out, columns, passthrough_columns)
@@ -359,15 +373,76 @@ def write_pointset(source: Path, columns: list[str], output_dir: Path) -> int:
             means = derived_means(x, y, z, facies, count)
             values = [f"{x:.2f}", f"{y:.2f}", f"{z:.2f}", str(facies)]
             values.extend(passthrough_values)
-            values.extend(f"{column_value(column, x, y, z, facies, count, means):.6g}" for column in columns[3:])
+            values.extend(f"{column_value(column, x, y, z, facies, count, means):.6g}" for column in property_columns)
             out.write(" ".join(values) + "\n")
+    copy_manifest_sidecar(source, target)
     return count
+
+
+def copy_manifest_sidecar(source: Path, target: Path) -> Path | None:
+    """Carry a union realization manifest (``<pointset>.manifest.json``) along with the synthetic return."""
+    manifest = source.with_name(source.name + MANIFEST_SUFFIX)
+    if not manifest.is_file():
+        return None
+    destination = target.with_name(target.name + MANIFEST_SUFFIX)
+    shutil.copyfile(manifest, destination)
+    return destination
+
+
+def is_source_pointset(path: Path) -> bool:
+    """Skip sidecars that share the source glob (stale CRS metadata, realization manifests)."""
+    return path.is_file() and not path.name.endswith(".crsmeta.xml") and not path.name.endswith(MANIFEST_SUFFIX)
+
+
+def looks_like_pointset(path: Path) -> bool:
+    if path.suffix.lower() in NON_POINTSET_SUFFIXES:
+        return False
+    try:
+        found_begin = False
+        with path.open("r", encoding="utf-8", errors="ignore") as handle:
+            for _ in range(300):
+                line = handle.readline()
+                if not line:
+                    break
+                marker = line.strip()
+                if marker == "BEGIN HEADER":
+                    found_begin = True
+                elif found_begin and marker == "END HEADER":
+                    return True
+    except OSError:
+        return False
+    return False
+
+
+def existing_real_pointsets(output_dir: Path) -> list[Path]:
+    """Real (non-synthetic) T>Map point sets already present in ``output_dir``."""
+    if not output_dir.is_dir():
+        return []
+    return sorted(
+        path
+        for path in output_dir.iterdir()
+        if path.is_file() and looks_like_pointset(path) and pointset_provenance(path) == "real"
+    )
+
+
+def ensure_no_real_pointsets(output_dir: Path, force_overwrite_real: bool) -> None:
+    real = existing_real_pointsets(output_dir)
+    if not real:
+        return
+    names = ", ".join(path.name for path in real[:5]) + (" ..." if len(real) > 5 else "")
+    if not force_overwrite_real:
+        raise SystemExit(
+            f"Refusing to write synthetic T>Map point sets into {output_dir}: it already contains "
+            f"{len(real)} real (non-synthetic) T>Map point set(s): {names}. Mixing synthetic and real returns "
+            "would contaminate downstream appenders. Use a different --output-dir, or pass --force-overwrite-real."
+        )
+    print(f"WARNING: --force-overwrite-real: writing synthetic point sets next to real T>Map returns: {names}", flush=True)
 
 
 def count_facies_in_sources(source_dir: Path, glob_pattern: str) -> Counter[int]:
     counts = Counter()
     for source in sorted(source_dir.glob(glob_pattern)):
-        if source.name.endswith(".crsmeta.xml"):
+        if not is_source_pointset(source):
             continue
         for _, _, _, facies, _ in source_data_lines(source):
             counts[facies] += 1
@@ -423,14 +498,20 @@ def main() -> None:
         default="all",
         help="Use 'reservoir_quality' to write porosity/permeability statistics plus synthetic effective stress and cement fields needed for DFN preparation.",
     )
+    parser.add_argument(
+        "--force-overwrite-real",
+        action="store_true",
+        help="Write synthetic point sets even when --output-dir already contains real (non-synthetic) T>Map returns.",
+    )
     args = parser.parse_args()
 
+    ensure_no_real_pointsets(args.output_dir, args.force_overwrite_real)
     args.output_dir.mkdir(parents=True, exist_ok=True)
     columns = filter_tmap_columns(tmap_header_columns(args.example), args.property_profile)
     totals = []
     for source in sorted(args.source_dir.glob(args.glob)):
-        # Ignore stale CRS sidecars from pre-CRS-removal workflow runs.
-        if source.name.endswith(".crsmeta.xml"):
+        # Ignore stale CRS sidecars and union realization manifests.
+        if not is_source_pointset(source):
             continue
         totals.append((source.name, write_pointset(source, columns, args.output_dir)))
     facies_counts = count_facies_in_sources(args.source_dir, args.glob)

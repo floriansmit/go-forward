@@ -5,11 +5,10 @@ from __future__ import annotations
 import argparse
 import json
 from collections import Counter
-from datetime import date
+from datetime import datetime
 from pathlib import Path
 
 from grdecl_utils import tokenize_grdecl
-
 
 PALETTE = (
     "#4e79a7", "#f28e2b", "#e15759", "#76b7b2", "#59a14f",
@@ -60,7 +59,7 @@ def load_config(path: Path) -> dict:
     except json.JSONDecodeError as exc:
         raise ValueError(f"Invalid JSON in {path}: {exc}") from exc
     if not isinstance(payload, dict):
-        raise ValueError(f"{path} must contain a JSON object")
+        raise TypeError(f"{path} must contain a JSON object")
     return payload
 
 
@@ -137,7 +136,7 @@ def main() -> None:
     payload = {
         "facies_property": args.property,
         "source_grdecl_directory": str(args.grdecl_dir),
-        "generated_on": date.today().isoformat(),
+        "generated_on": datetime.now().astimezone().date().isoformat(),
         "facies_names": dict(sorted(names.items(), key=lambda item: int(item[0]))),
         "facies_colors": dict(sorted(colors.items(), key=lambda item: int(item[0]))),
         "facies_metadata": dict(sorted(metadata.items(), key=lambda item: int(item[0]))),

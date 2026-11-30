@@ -7,7 +7,6 @@ from pathlib import Path
 
 from grdecl_utils import grdecl_cell_centers, path_for_io, tokenize_grdecl
 
-
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_GRDECL_DIR = ROOT / "data" / "MVP_Gassum_mvp" / "original_grdecl"
 DEFAULT_OUTPUT_DIR = ROOT / "data" / "MVP_Gassum_mvp" / "Best-fit approach" / "01_3d_points_from_original_grdecls"
@@ -37,7 +36,19 @@ def enabled_facies(config_path: Path | None) -> set[int] | None:
     return {int(code) for code, item in metadata.items() if isinstance(item, dict) and item.get("tmap_enabled", True)}
 
 
+def is_discrete_novalue(property_value: str, discrete_novalue: str | None) -> bool:
+    """Compare a GRDECL token with --discrete-novalue numerically ("0" == "0.0")."""
+    if discrete_novalue is None:
+        return False
+    try:
+        return float(property_value) == float(discrete_novalue)
+    except ValueError:
+        return property_value.strip() == discrete_novalue.strip()
+
+
 def reduced_indices(centers: list[tuple[float, float, float]], properties: list[str], nx: int, ny: int, spacing: float) -> set[int]:
+    if len(centers) != len(properties):
+        raise ValueError(f"{len(centers)} cell centres but {len(properties)} property values")
     groups: dict[tuple[str, int], list[tuple[int, float]]] = defaultdict(list)
     for index, (_, _, z) in enumerate(centers):
         groups[(properties[index], index % (nx * ny))].append((index, z))
@@ -90,9 +101,10 @@ def write_pointset(
         out.write(f"INT,{property_keyword}\n")
         out.write("INT,CellIndex\n")
         out.write("END HEADER\n")
+        # Lengths were validated above, so zip() cannot silently truncate.
         for cell_index, ((x, y, z), property_value) in enumerate(zip(centers, properties)):
             code = int(float(property_value))
-            if cell_index not in selected or (enabled_codes is not None and code not in enabled_codes) or (discrete_novalue is not None and property_value == discrete_novalue):
+            if cell_index not in selected or (enabled_codes is not None and code not in enabled_codes) or is_discrete_novalue(property_value, discrete_novalue):
                 skipped += 1
                 continue
             out.write(f"{x:.2f} {y:.2f} {z:.2f} {int(float(property_value))} {cell_index}\n")

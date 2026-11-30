@@ -5,9 +5,8 @@ import json
 import re
 from pathlib import Path
 
-from grdecl_utils import grdecl_cell_centers, tokenize_grdecl
 from facies_config import DEFAULT_CONFIG_PATH, facies_label
-
+from grdecl_utils import grdecl_cell_centers, tokenize_grdecl
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_GRDECL_DIR = ROOT / "data" / "MVP_Gassum_mvp" / "original_grdecl"
@@ -35,8 +34,36 @@ def tmap_enabled_facies(config_path: Path) -> set[int]:
     return {int(code) for code, item in payload.get("facies_metadata", {}).items() if isinstance(item, dict) and item.get("tmap_enabled", True)}
 
 
+MANIFEST_SUFFIX = ".manifest.json"
+MANIFEST_FORMAT_VERSION = 1
+
+
+def manifest_path_for(pointset_path: Path) -> Path:
+    """Sidecar manifest path for a union point set (``<pointset>.manifest.json``)."""
+    return pointset_path.with_name(pointset_path.name + MANIFEST_SUFFIX)
+
+
+def realization_manifest(grdecls: list[Path], property_name: str) -> dict:
+    """Map the Realization ids written into union point sets to source GRDECL filenames."""
+    return {
+        "format_version": MANIFEST_FORMAT_VERSION,
+        "kind": "union_realization_manifest",
+        "property": property_name,
+        "realizations": [
+            {"id": realization_index, "order": realization_index, "grdecl": grdecl.name}
+            for realization_index, grdecl in enumerate(grdecls, start=1)
+        ],
+    }
+
+
+def write_manifest(pointset_path: Path, manifest: dict) -> Path:
+    path = manifest_path_for(pointset_path)
+    path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    return path
+
+
 def write_headers(handles: dict[int, object]) -> None:
-    for facies, handle in handles.items():
+    for handle in handles.values():
         handle.write("# T>Map 3D point set with attributes\n")
         handle.write("# Unit in X and Y direction: m\n")
         handle.write("# Unit in depth: m\n")
@@ -66,6 +93,9 @@ def main() -> None:
     grdecls = args.grdecl or sorted(path for path in args.grdecl_dir.iterdir() if path.is_file() and path.suffix.lower() == ".grdecl")
     if not grdecls:
         raise SystemExit(f"No GRDECL files found in {args.grdecl_dir}")
+    names = [grdecl.name for grdecl in grdecls]
+    if len(set(names)) != len(names):
+        raise ValueError("Selected GRDECL files must have unique filenames; the realization manifest is keyed by filename")
     enabled = tmap_enabled_facies(args.facies_config) if args.tmap_enabled_only else None
 
     all_facies = set()
@@ -107,6 +137,12 @@ def main() -> None:
     finally:
         for handle in handles.values():
             handle.close()
+
+    # Record which source GRDECL each Realization id refers to, so appenders
+    # never have to infer it from sorted directory position.
+    manifest = realization_manifest(grdecls, args.property)
+    for path in paths.values():
+        write_manifest(path, manifest)
 
     print(f"Wrote {len(paths)} union facies point sets to {args.output_dir}")
     for facies in sorted(paths):

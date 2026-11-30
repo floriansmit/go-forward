@@ -7,10 +7,26 @@ import math
 from pathlib import Path
 
 import numpy as np
-
-from grdecl_utils import grdecl_cell_centers, grdecl_keyword, path_for_io, tokenize_grdecl, write_property
+from grdecl_utils import (
+    grdecl_cell_centers,
+    grdecl_keyword,
+    path_for_io,
+    tokenize_grdecl,
+    write_property,
+)
 
 NO_VALUE = -77777.0
+UNIT_CHOICES = ("auto", "fraction", "percent")
+# Formula names understood by the cell loop below (and offered by the
+# dashboard).  Anything else is a configuration typo and is rejected instead of
+# silently falling through to the critical-porosity branch.
+KNOWN_FORMULAS = frozenset({
+    "clean_sandstone_critical_porosity",
+    "shale_porosity_stress",
+    "carbonate_chalk_critical_porosity",
+    "crystalline_compact_framework",
+})
+DEFAULT_FORMULA = "clean_sandstone_critical_porosity"
 
 
 def expand(tokens: list[str]) -> list[float]:
@@ -25,7 +41,48 @@ def expand(tokens: list[str]) -> list[float]:
 
 
 def valid(value: float) -> bool:
-    return value not in {-999.0, -77777.0} and value == value
+    return value not in {-999.0, -77777.0} and math.isfinite(value)
+
+
+def array_is_percent(values: list[float], unit: str = "auto") -> bool:
+    """Return True when a whole property array is in percent (vol %).
+
+    ``unit`` may force ``"percent"`` or ``"fraction"``.  With ``"auto"`` the
+    unit is detected once for the whole array: percent if and only if the
+    largest valid (finite, non-sentinel) value exceeds 1.0.  The decision is
+    never made per cell, so a cell of 0.8 vol % in a percent array is not
+    mistaken for a fraction of 0.8.  Arrays whose values are all <= 1 vol %
+    are indistinguishable from fractions and need an explicit ``"percent"``.
+    """
+    if unit not in UNIT_CHOICES:
+        raise ValueError(f"Unknown unit {unit!r}; expected one of {', '.join(UNIT_CHOICES)}")
+    if unit != "auto":
+        return unit == "percent"
+    finite = [value for value in values if valid(value)]
+    return bool(finite) and max(finite) > 1.0
+
+
+def validate_formulas(defaults: dict, facies_parameters: dict) -> None:
+    """Raise ValueError for formula names the cell loop does not implement."""
+    entries = [("defaults", defaults), *((f"facies {code}", params) for code, params in facies_parameters.items())]
+    for label, params in entries:
+        if not isinstance(params, dict) or "formula" not in params:
+            continue
+        formula = str(params["formula"])
+        if formula not in KNOWN_FORMULAS:
+            raise ValueError(f"Unknown geomechanics formula {formula!r} in {label}; expected one of {', '.join(sorted(KNOWN_FORMULAS))}")
+
+
+def validate_mechanical_parameters(code: int, params: dict) -> None:
+    """Reject physically invalid friction (mu < 0) or fracture energy (G_c <= 0)."""
+    if "friction_coefficient" in params:
+        mu = float(params["friction_coefficient"])
+        if not math.isfinite(mu) or mu < 0.0:
+            raise ValueError(f"Facies {code}: friction_coefficient must be finite and >= 0, got {mu}")
+    if "fracture_energy_j_m2" in params:
+        g_c = float(params["fracture_energy_j_m2"])
+        if not math.isfinite(g_c) or g_c <= 0.0:
+            raise ValueError(f"Facies {code}: fracture_energy_j_m2 must be finite and > 0, got {g_c}")
 
 
 def horizon_smoothed_dip_azimuth(path: Path, smoothing_radius_cells: int = 3) -> list[float]:
@@ -71,7 +128,9 @@ def main() -> None:
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--facies-property", default="Facies")
     parser.add_argument("--porosity-property", required=True, help="T>Map porosity property in vol %% or fraction.")
+    parser.add_argument("--porosity-unit", choices=UNIT_CHOICES, default="auto", help="Unit of --porosity-property. 'auto' (default) treats the whole array as vol %% only if its largest valid value exceeds 1.0.")
     parser.add_argument("--cement-property", default=None, help="Optional quartz or total cement property in vol %% or fraction.")
+    parser.add_argument("--cement-unit", choices=UNIT_CHOICES, default="auto", help="Unit of --cement-property. 'auto' (default) treats the whole array as vol %% only if its largest valid value exceeds 1.0.")
     parser.add_argument("--stress-property", default=None, help="Optional effective-stress property in MPa.")
     parser.add_argument("--shale-fallback", action="store_true", help="For shale_porosity_stress facies without T>Map porosity, use the configured depth-compaction fallback.")
     parser.add_argument("--write-dipazimuth", action="store_true", help="Append a locally smoothed, top-horizon-derived DIPAZIMUTH property, in degrees clockwise from North.")
@@ -82,6 +141,7 @@ def main() -> None:
     config = json.loads(args.config.read_text(encoding="utf-8"))
     defaults = config.get("defaults", {})
     facies_parameters = config.get("facies", {})
+    validate_formulas(defaults, facies_parameters)
     wanted = {args.facies_property, args.porosity_property}
     if args.cement_property:
         wanted.add(args.cement_property)
@@ -95,6 +155,14 @@ def main() -> None:
     # stress.  Using NO_VALUE lets the explicit depth fallback populate it.
     stress = fields.get(args.stress_property, [NO_VALUE] * len(facies))
     centers = grdecl_cell_centers(args.input_grdecl) if args.shale_fallback else [(0.0, 0.0, 0.0)] * len(facies)
+    for label, values in (("porosity", porosity), ("cement", cement), ("stress", stress), ("cell centre", centers)):
+        if len(values) != len(facies):
+            raise ValueError(f"{args.input_grdecl.name}: {len(facies)} facies values but {len(values)} {label} values")
+    # Units are decided once per property array, never per cell.
+    porosity_scale = 100.0 if array_is_percent(porosity, args.porosity_unit) else 1.0
+    cement_scale = 100.0 if array_is_percent(cement, args.cement_unit) else 1.0
+    for code in sorted(set(facies)):
+        validate_mechanical_parameters(code, {**defaults, **facies_parameters.get(str(code), {})})
     # Write only fields directly selectable by the GRDECL-capable DFM Generator
     # plus the porosity/stress provenance needed to audit shale fallback cells.
     results = {name: [] for name in (
@@ -105,8 +173,9 @@ def main() -> None:
     for code, phi_raw, cement_raw, stress_raw, (_, _, z) in zip(facies, porosity, cement, stress, centers):
         params = {**defaults, **facies_parameters.get(str(code), {})}
         required = ("young_reference_gpa", "poissons_ratio", "critical_porosity", "porosity_exponent", "friction_coefficient", "cohesion_mpa", "tensile_strength_mpa", "fracture_energy_j_m2")
-        formula = str(params.get("formula", "clean_sandstone_critical_porosity"))
+        formula = str(params.get("formula", DEFAULT_FORMULA))
         source = 1.0 if valid(phi_raw) else 0.0
+        phi_from_fallback = False
         # The dashboard option is an explicit opt-in for cells that were not
         # sent to T>Map (or have no returned value). Apply the depth trend to
         # every such cell, while retaining its selected facies mechanics below.
@@ -114,17 +183,20 @@ def main() -> None:
         # distinguishes these estimates from returned T>Map data.
         if not valid(phi_raw) and args.shale_fallback:
             depth = max(0.0, float(params.get("fallback_depth_datum_m", 0.0)) - z)
+            # The fallback trend is already a fraction; never rescale it.
             phi_raw = float(params.get("fallback_porosity_surface", 0.55)) * math.exp(
                 -float(params.get("fallback_compaction_coefficient_per_m", 0.00046)) * depth
             )
+            phi_from_fallback = True
             if not valid(stress_raw):
                 stress_raw = float(params.get("fallback_effective_stress_gradient_mpa_per_m", 0.015)) * depth
             source = 2.0
         if not valid(phi_raw) or any(name not in params for name in required):
-            for values in results.values(): values.append(NO_VALUE)
+            for values in results.values():
+                values.append(NO_VALUE)
             continue
-        phi = phi_raw / 100.0 if phi_raw > 1 else phi_raw
-        cement_fraction = cement_raw / 100.0 if valid(cement_raw) and cement_raw > 1 else (cement_raw if valid(cement_raw) else 0.0)
+        phi = max(0.0, phi_raw if phi_from_fallback else phi_raw / porosity_scale)
+        cement_fraction = max(0.0, cement_raw / cement_scale) if valid(cement_raw) else 0.0
         phi_c = max(float(params["critical_porosity"]), 1e-6)
         if formula == "shale_porosity_stress":
             # Empirical shale trend: porosity loss and effective stress stiffen

@@ -9,22 +9,50 @@ from pathlib import Path
 
 from grdecl_utils import path_for_io
 
-
 KEYWORD = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
+# Eclipse writes a defaulted item as ``1*``; ``N*`` (no value) means N
+# defaulted items.  They are kept as explicit ``1*`` placeholders so the
+# written crop stays valid Eclipse syntax and no empty tokens are emitted.
+DEFAULT_TOKEN = "1*"
+SENTINELS = {-77777.0, -999.0}
 
 
 def expand(tokens: list[str]) -> list[str]:
+    """Expand ``N*value`` repeats; bare ``N*`` becomes N ``1*`` default placeholders."""
     values: list[str] = []
     for token in tokens:
         if "*" in token:
             count, value = token.split("*", 1)
-            values.extend([value] * int(count))
+            values.extend([value if value else DEFAULT_TOKEN] * int(count))
         else:
             values.append(token)
     return values
 
 
+def degrees_to_radians_token(token: str) -> str:
+    """Convert one DIPAZIMUTH token, leaving sentinels/defaults/non-finite values untouched."""
+    try:
+        value = float(token)
+    except ValueError:
+        return token
+    if value in SENTINELS or not math.isfinite(value):
+        return token
+    return f"{math.radians(value):.12g}"
+
+
+def find_keyword(blocks: dict[str, list[str]], name: str) -> str | None:
+    """Return the stored (original-case) keyword matching ``name`` case-insensitively."""
+    if name in blocks:
+        return name
+    upper = name.upper()
+    for keyword in blocks:
+        if keyword.upper() == upper:
+            return keyword
+    return None
+
+
 def parse(path: Path) -> dict[str, list[str]]:
+    """Parse GRDECL keyword blocks, preserving each keyword's original casing."""
     blocks: dict[str, list[str]] = {}
     current: str | None = None
     with open(path_for_io(path), encoding="utf-8") as handle:
@@ -34,7 +62,7 @@ def parse(path: Path) -> dict[str, list[str]]:
                 continue
             if current is None:
                 if KEYWORD.fullmatch(line):
-                    current = line.upper()
+                    current = find_keyword(blocks, line) or line
                     blocks[current] = []
                 continue
             before, separator, _ = line.partition("/")
@@ -115,18 +143,30 @@ def main() -> None:
     args = parser.parse_args()
 
     blocks = parse(args.input_grdecl)
-    nx, ny, nz = (int(float(value)) for value in blocks["SPECGRID"][:3])
+    expanded = {keyword: expand(values) for keyword, values in blocks.items()}
+
+    def get(name: str) -> list[str] | None:
+        keyword = find_keyword(expanded, name)
+        return None if keyword is None else expanded[keyword]
+
+    def require(name: str) -> list[str]:
+        values = get(name)
+        if values is None:
+            raise ValueError(f"{args.input_grdecl.name}: required keyword {name} not found")
+        return values
+
+    specgrid = require("SPECGRID")
+    nx, ny, nz = (int(float(value)) for value in specgrid[:3])
     i0, i1 = (value - 1 for value in args.i)
     j0, j1 = (value - 1 for value in args.j)
     k0, k1 = (value - 1 for value in args.k)
     if not (0 <= i0 <= i1 < nx and 0 <= j0 <= j1 < ny and 0 <= k0 <= k1 < nz):
         raise ValueError(f"Requested ranges exceed source dimensions {nx} x {ny} x {nz}")
 
-    expanded = {keyword: expand(values) for keyword, values in blocks.items()}
     cells = nx * ny * nz
     flip_j = args.dfn_flip_j
     if args.dfn_auto_orient:
-        coord = [float(value) for value in expanded["COORD"]]
+        coord = [float(value) for value in require("COORD")]
         def pillar(i: int, j: int) -> tuple[float, float]:
             start = (j * (nx + 1) + i) * 6
             return coord[start], coord[start + 1]
@@ -137,8 +177,9 @@ def main() -> None:
         # COORD can be expressed in a local map frame. Account for MAPAXES
         # before comparing the horizontal orientation with Michael's reference.
         map_determinant = 1.0
-        if "MAPAXES" in expanded:
-            axes = [float(value) for value in expanded["MAPAXES"]]
+        mapaxes = get("MAPAXES")
+        if mapaxes is not None:
+            axes = [float(value) for value in mapaxes]
             if len(axes) >= 6:
                 x_axis = (axes[4] - axes[2], axes[5] - axes[3])
                 y_axis = (axes[0] - axes[2], axes[1] - axes[3])
@@ -153,25 +194,30 @@ def main() -> None:
     with open(path_for_io(args.output_grdecl), "w", encoding="utf-8", newline="\n") as handle:
         handle.write("-- Rectangular crop written by crop_grdecl.py\n\n")
         for keyword in ("MAPUNITS", "MAPAXES", "GRIDUNIT", "COORDSYS"):
-            if keyword in expanded:
+            values = get(keyword)
+            if values is not None:
                 if args.dfn_petrel_style and keyword == "GRIDUNIT":
                     write_block(handle, keyword, ["METRES", "MAP"])
+                elif keyword == "COORDSYS" and len(values) >= 2:
+                    # K1 K2 must describe the cropped grid, not the source.
+                    write_block(handle, keyword, ["1", str(k1 - k0 + 1), *values[2:]])
                 else:
-                    write_block(handle, keyword, expanded[keyword])
-        if args.dfn_petrel_style and "COORDSYS" not in expanded:
-            write_block(handle, "COORDSYS", ["1", "5"])
-        write_block(handle, "SPECGRID", [str(i1 - i0 + 1), str(j1 - j0 + 1), str(k1 - k0 + 1), *expanded["SPECGRID"][3:]])
-        cropped_coord = crop_coord(expanded["COORD"], nx, ny, i0, i1, j0, j1, flip_j, args.dfn_invert_z)
-        cropped_zcorn = crop_zcorn(expanded["ZCORN"], nx, ny, i0, i1, j0, j1, k0, k1, flip_j, args.dfn_invert_z)
+                    write_block(handle, keyword, values)
+        if args.dfn_petrel_style and get("COORDSYS") is None:
+            # Petrel's declaration spans K layers 1..nz of the *cropped* grid.
+            write_block(handle, "COORDSYS", ["1", str(k1 - k0 + 1)])
+        write_block(handle, "SPECGRID", [str(i1 - i0 + 1), str(j1 - j0 + 1), str(k1 - k0 + 1), *specgrid[3:]])
+        cropped_coord = crop_coord(require("COORD"), nx, ny, i0, i1, j0, j1, flip_j, args.dfn_invert_z)
+        cropped_zcorn = crop_zcorn(require("ZCORN"), nx, ny, i0, i1, j0, j1, k0, k1, flip_j, args.dfn_invert_z)
         write_block(handle, "COORD", cropped_coord)
         write_block(handle, "ZCORN", cropped_zcorn)
         # DFM Generator's GRDECL reader expects an Eclipse active-cell mask.
         # DionisosFlow exports do not always carry one, in which case every
         # cropped cell is deliberately active.
-        if "ACTNUM" not in expanded:
+        if get("ACTNUM") is None:
             crop_count = (i1 - i0 + 1) * (j1 - j0 + 1) * (k1 - k0 + 1)
             write_block(handle, "ACTNUM", ["1"] * crop_count)
-        if args.dfn_minimal and "LAYERS" not in expanded:
+        if args.dfn_minimal and get("LAYERS") is None:
             layers: list[str] = []
             for k in range(k0, k1 + 1):
                 layers.extend([str(k + 1)] * ((i1 - i0 + 1) * (j1 - j0 + 1)))
@@ -180,23 +226,31 @@ def main() -> None:
             "ACTNUM", "LAYERS", "DIPAZIMUTH", "YOUNGSMODULUS_PA",
             "POISSONSRATIO", "DFNPOROSITY", "FRICTIONCOEFFICIENT",
             "FRACTUREENERGY_J_M2", "DFNEFFECTIVESTRESS_MPA",
+            # assign_geomechanical_properties.py writes the stress field as
+            # DFNEFFECTIVESTRESS (grdecl_keyword strips the _MPA unit suffix).
+            "DFNEFFECTIVESTRESS",
         }
         dfn_keyword_aliases = {
             "YOUNGSMODULUS_PA": "YOUNGSMODPA",
             "FRACTUREENERGY_J_M2": "FRACTUREENERGY",
         }
         for keyword, values in expanded.items():
-            if keyword in {"MAPUNITS", "MAPAXES", "GRIDUNIT", "COORDSYS", "SPECGRID", "COORD", "ZCORN"}:
+            upper = keyword.upper()
+            if upper in {"MAPUNITS", "MAPAXES", "GRIDUNIT", "COORDSYS", "SPECGRID", "COORD", "ZCORN"}:
                 continue
-            if args.dfn_minimal and keyword not in dfn_fields:
+            if args.dfn_minimal and upper not in dfn_fields:
                 continue
+            # Keep the source keyword's casing (e.g. ``Facies``) except for
+            # DFN Generator fields, which are written in their canonical
+            # upper-case form or explicit DFN alias.
+            out_keyword = dfn_keyword_aliases.get(upper, upper) if upper in dfn_fields else keyword
             if len(values) == cells:
                 cropped_values = crop_cells(values, nx, ny, i0, i1, j0, j1, k0, k1, flip_j)
-                if keyword == "DIPAZIMUTH" and args.dipazimuth_degrees_to_radians:
-                    cropped_values = [f"{math.radians(float(value)):.12g}" for value in cropped_values]
-                write_block(handle, dfn_keyword_aliases.get(keyword, keyword), cropped_values)
+                if upper == "DIPAZIMUTH" and args.dipazimuth_degrees_to_radians:
+                    cropped_values = [degrees_to_radians_token(value) for value in cropped_values]
+                write_block(handle, out_keyword, cropped_values)
             else:
-                write_block(handle, keyword, values)
+                write_block(handle, out_keyword, values)
     print(f"Wrote {args.output_grdecl} ({i1 - i0 + 1} x {j1 - j0 + 1} x {k1 - k0 + 1} = {(i1 - i0 + 1) * (j1 - j0 + 1) * (k1 - k0 + 1):,} cells)")
 
 

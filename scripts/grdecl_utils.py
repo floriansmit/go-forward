@@ -11,6 +11,8 @@ from append_best_fit_tmap_to_grdecls import (
     grdecl_keyword,
     mapaxes_transform,
     path_for_io,
+    pointset_provenance,
+    require_consistent_provenance,
     tokenize_grdecl,
     write_property,
 )
@@ -20,6 +22,8 @@ __all__ = [
     "grdecl_keyword",
     "mapaxes_transform",
     "path_for_io",
+    "pointset_provenance",
+    "require_consistent_provenance",
     "tokenize_grdecl",
     "write_property",
 ]

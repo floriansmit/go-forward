@@ -2,13 +2,13 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import re
 from collections import defaultdict
 from pathlib import Path
 
-from grdecl_utils import grdecl_cell_centers, tokenize_grdecl
 from facies_config import DEFAULT_CONFIG_PATH, facies_label
-
+from grdecl_utils import grdecl_cell_centers, tokenize_grdecl
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_GRDECL_DIR = ROOT / "data" / "MVP_Gassum_mvp" / "original_grdecl"
@@ -38,6 +38,8 @@ def expanded_facies(path: Path, keyword: str) -> list[int]:
 
 def control_levels(bottom_z: float, top_z: float, max_spacing: float) -> list[float]:
     """Regular shared controls from the shallow envelope top to its base."""
+    if not math.isfinite(max_spacing) or max_spacing <= 0:
+        raise ValueError(f"max vertical spacing must be a positive number of metres, got {max_spacing!r}")
     if abs(top_z - bottom_z) < 1e-9:
         return [top_z]
     levels = [top_z]
@@ -67,6 +69,8 @@ def main() -> None:
     parser.add_argument("--tmap-enabled-only", action="store_true", help="Exclude facies disabled for T>Map in --facies-config.")
     parser.add_argument("--include-zero-facies", action="store_true", help="Include facies code 0 in the control-point outputs.")
     args = parser.parse_args()
+    if not math.isfinite(args.max_vertical_spacing) or args.max_vertical_spacing <= 0:
+        parser.error("--max-vertical-spacing must be a positive number of metres")
 
     grdecls = args.grdecl or sorted(path for path in args.grdecl_dir.iterdir() if path.is_file() and path.suffix.lower() == ".grdecl")
     if not grdecls:

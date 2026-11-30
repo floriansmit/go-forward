@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import io
 from pathlib import Path
+
 import pytest
 
 from scripts.grdecl_utils import tokenize_grdecl, write_property

@@ -2,10 +2,9 @@
 from __future__ import annotations
 
 from pathlib import Path
-import pytest
 
 from scripts.create_demo_grdecl_projects import top_depth, write_model
-from scripts.grdecl_utils import tokenize_grdecl, grdecl_cell_centers
+from scripts.grdecl_utils import grdecl_cell_centers, tokenize_grdecl
 
 
 def test_top_depth_mounded_geometry():

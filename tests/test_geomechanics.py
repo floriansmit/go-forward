@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import math
 from pathlib import Path
+
 import pytest
 
 from scripts.assign_geomechanical_properties import horizon_smoothed_dip_azimuth, valid

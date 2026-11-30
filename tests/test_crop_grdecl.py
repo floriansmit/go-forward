@@ -2,9 +2,8 @@
 from __future__ import annotations
 
 from pathlib import Path
-import pytest
 
-from scripts.crop_grdecl import crop_coord, crop_zcorn, crop_cells, parse
+from scripts.crop_grdecl import crop_cells, crop_coord, crop_zcorn, parse
 
 
 def test_parse_grdecl_blocks(mini_grdecl_path: Path):

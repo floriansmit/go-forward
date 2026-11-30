@@ -2,15 +2,16 @@
 from __future__ import annotations
 
 from pathlib import Path
-import pytest
 
 from scripts.append_best_fit_tmap_to_grdecls import (
+    append_properties,
     grdecl_keyword,
     normalized_property_key,
     read_pointset,
-    append_properties,
 )
-from scripts.append_multi_realizations_uber_tmap_to_grdecls import read_uber_tmap_pointsets
+from scripts.append_multi_realizations_uber_tmap_to_grdecls import (
+    read_uber_tmap_pointsets,
+)
 
 
 def test_normalized_property_key():

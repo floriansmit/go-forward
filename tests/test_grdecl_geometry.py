@@ -1,8 +1,8 @@
 """Tests for GRDECL geometry extraction, cell centers, and coordinate transforms."""
 from __future__ import annotations
 
-import math
 from pathlib import Path
+
 import pytest
 
 from scripts.grdecl_utils import grdecl_cell_centers, mapaxes_transform

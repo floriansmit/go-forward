@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 from pathlib import Path
-import pytest
 
 from scripts.build_best_fit_grdecl_to_pointset import write_pointset as write_best_fit
 from scripts.build_multi_realizations_grdecls_to_control_pointsets import control_levels
-from scripts.build_multi_realizations_grdecls_to_uber_pointsets import z_levels, choose_spacing
+from scripts.build_multi_realizations_grdecls_to_uber_pointsets import (
+    choose_spacing,
+    z_levels,
+)
 
 
 def test_build_best_fit_pointset_complete(tmp_path: Path, mini_grdecl_path: Path):

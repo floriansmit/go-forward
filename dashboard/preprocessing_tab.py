@@ -560,7 +560,9 @@ def render_preprocessing_tab(
 
             render_crossplot(
                 list(props),
-                lambda wanted: cell_frame(active, {name: props[name] for name in wanted}),
+                lambda wanted: cell_frame(
+                    active, {name: props[name] for name in wanted}
+                ),
                 prefix + "crossplot:" + rows[preview_index]["uuid"],
                 palette_reader=palette_reader,
                 facies_label=facies_label,
@@ -800,7 +802,7 @@ def render_preprocessing_tab(
         export_folder = st.text_input(
             "Export destination folder",
             key=prefix + "export_folder",
-            help="A new batch subfolder will be created here for the portal files.",
+            help="A new batch subfolder will be created here for the exported files.",
         )
     with destination_browse:
         st.button(
@@ -815,9 +817,22 @@ def render_preprocessing_tab(
         )
     if st.session_state.get(prefix + "export_browse_error"):
         st.error(st.session_state[prefix + "export_browse_error"])
-    st.caption(
-        "Portal export uses lossless ZIP compression. The EU portal accepts ZIP and 7z; TAR archives are not accepted. The ZIP contains the named GRDECL files; an export manifest is saved alongside it."
+    export_format = st.radio(
+        "Export format",
+        ["GRDECL files (uncompressed)", "ZIP archive"],
+        index=1,
+        horizontal=True,
+        key=prefix + "export_format",
     )
+    archive_format = "none" if export_format == "GRDECL files (uncompressed)" else "zip"
+    if archive_format == "none":
+        st.caption(
+            "Writes each named .GRDECL file directly into the new batch folder, without compression. An export manifest is saved alongside the grids."
+        )
+    else:
+        st.caption(
+            "Lossless ZIP compression preserves the exact GRDECL files. The EU portal accepts ZIP and 7z; TAR archives are not accepted. An export manifest is saved alongside the ZIP."
+        )
     if st.button(
         "Export present-day grids to folder",
         key=prefix + "export",
@@ -835,7 +850,7 @@ def render_preprocessing_tab(
                     manifest,
                     destination / (name_prefix.strip() + "_" + uuid4().hex[:8]),
                     name_prefix,
-                    archive_format="zip",
+                    archive_format=archive_format,
                     progress=lambda value, message: bar.progress(value, text=message),
                 )
                 export_status.update(
@@ -846,7 +861,12 @@ def render_preprocessing_tab(
             st.error(f"Folder export failed: {exc}")
     if prepared.get("folder_export"):
         result = prepared["folder_export"]
-        st.success(f"Exported to {result['folder']}")
+        result_format = (
+            "uncompressed GRDECL files"
+            if result["archive_format"] == "none"
+            else "ZIP archive"
+        )
+        st.success(f"Last export: {result_format} saved to {result['folder']}")
         st.caption(
             f"Grid files: {result['exported_bytes'] / 1024**2:,.2f} MiB; uncompressed: {result['uncompressed_bytes'] / 1024**2:,.2f} MiB. Export is independent of adding grids to the workflow."
         )

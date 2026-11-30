@@ -54,9 +54,11 @@ library. Standalone conversion writes fitted grids only, without dashboard previ
    simulation it belongs to. A single unnumbered standalone grid defaults to 1.
    Multiple snapshots of one simulation also include `_k_N`.
    The name can change after fitting without recomputing geometry.
-7. For portal uploads, choose **Browse export folder...**, then **Export
-   present-day grids to folder**. A fresh batch subfolder is created under the
-   selected destination with a standard ZIP (DEFLATE level 9). The EU portal
+7. Choose **Browse export folder...** and select **Export format**:
+   **GRDECL files (uncompressed)** writes individual named `.GRDECL` files;
+   **ZIP archive** compresses them into a standard ZIP (DEFLATE level 9).
+   Then click **Export present-day grids to folder**. A fresh batch subfolder
+   is created under the selected destination. For portal uploads, select ZIP. The EU portal
    accepts ZIP and 7z; TAR archives are not accepted. ZIP preserves the exact
    GRDECL bytes, contains only the named grid files, and is streamed to disk.
    `export_manifest.json` is saved alongside the export for provenance.

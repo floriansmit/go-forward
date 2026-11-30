@@ -367,6 +367,20 @@ def test_preprocessing_workflow_fit_preview_and_install(
     archive_path = next(destination.glob("*/Gassum.zip"))
     with zipfile.ZipFile(archive_path) as archive:
         assert archive.namelist() == ["Gassum_sim_1.GRDECL"]
+        expected_bytes = archive.read("Gassum_sim_1.GRDECL")
+    next(r for r in app.radio if r.label == "Export format").set_value(
+        "GRDECL files (uncompressed)"
+    ).run()
+    next(
+        b for b in app.button if b.label == "Export present-day grids to folder"
+    ).click().run()
+    assert not app.exception and not app.error
+    plain_path = next(destination.glob("*/Gassum_sim_1.GRDECL"))
+    assert plain_path.read_bytes() == expected_bytes
+    assert not list(plain_path.parent.glob("*.zip"))
+    assert json.loads((plain_path.parent / "export_manifest.json").read_text())[
+        "export"
+    ]["archive_format"] == "none"
     assert not list((project / "original_grdecl").glob("Gassum_sim_*.GRDECL"))
     next(
         b for b in app.button if b.label == "Use present-day grids in workflow"

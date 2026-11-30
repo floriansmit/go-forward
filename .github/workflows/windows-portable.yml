@@ -11,6 +11,7 @@ permissions:
 jobs:
   build:
     runs-on: windows-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
@@ -21,10 +22,34 @@ jobs:
       - run: uv run --no-sync python -m pytest
       - run: uv run --no-sync python -m PyInstaller --noconfirm packaging/go_forward.spec
       - run: uv run --no-sync python packaging/smoke_test.py
-      - shell: pwsh
+      - name: Verify bundled DFM Generator and licence files
+        shell: pwsh
+        run: |
+          $internal = 'dist/GO-Forward/_internal'
+          $exe = Join-Path $internal 'external-tools/DFMGenerator/DFMGenerator_GRDECL.exe'
+          $required = @(
+            $exe,
+            (Join-Path $internal 'external-tools/DFMGenerator/LICENSE-Apache-2.0.txt'),
+            (Join-Path $internal 'LICENSE'),
+            (Join-Path $internal 'THIRD_PARTY_NOTICES.md')
+          )
+          foreach ($file in $required) {
+            if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing bundled file: $file" }
+          }
+          $notices = Get-Content -Raw -LiteralPath 'THIRD_PARTY_NOTICES.md'
+          $match = [regex]::Match($notices, 'SHA-256:\s*`?([0-9A-Fa-f]{64})')
+          if (-not $match.Success) { throw 'No SHA-256 entry found in THIRD_PARTY_NOTICES.md' }
+          $expected = $match.Groups[1].Value.ToUpperInvariant()
+          $actual = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToUpperInvariant()
+          if ($actual -ne $expected) { throw "DFMGenerator_GRDECL.exe SHA-256 $actual does not match THIRD_PARTY_NOTICES.md $expected" }
+          Write-Host "DFMGenerator_GRDECL.exe SHA-256 verified: $actual"
+      - name: Package zip and sha256sum-compatible checksum
+        shell: pwsh
         run: |
           Compress-Archive -Path dist/GO-Forward -DestinationPath dist/GO-Forward-Windows-x64.zip
-          Get-FileHash dist/GO-Forward-Windows-x64.zip -Algorithm SHA256 | Format-List | Out-File dist/SHA256.txt
+          $hash = (Get-FileHash dist/GO-Forward-Windows-x64.zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          # "<hash>  <file>" is the format expected by `sha256sum -c`.
+          Set-Content -LiteralPath dist/SHA256.txt -Value "$hash  GO-Forward-Windows-x64.zip" -Encoding ascii
       - uses: actions/upload-artifact@v4
         with:
           name: GO-Forward-Windows-x64
@@ -35,6 +60,7 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: build
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: write
     steps:

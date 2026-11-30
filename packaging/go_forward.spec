@@ -7,7 +7,8 @@ root = Path(SPECPATH).parent
 datas = []
 binaries = []
 hiddenimports = ["tkinter", "tkinter.ttk", "tkinter.messagebox"]
-for package in ("streamlit", "plotly", "pandas", "numpy", "scipy"):
+# scipy is intentionally not collected: nothing in dashboard/, scripts/ or packaging/ imports it.
+for package in ("streamlit", "plotly", "pandas", "numpy"):
     package_data, package_binaries, package_imports = collect_all(
         package, include_py_files=False,
         filter_submodules=lambda name: not any(part in {"tests", "conftest"} for part in name.split(".")),
@@ -31,7 +32,7 @@ a = Analysis([str(root / "packaging" / "desktop_launcher.py")],
              hiddenimports=hiddenimports, excludes=["pytest", "_pytest", "matplotlib", "IPython", "sphinx"])
 pyz = PYZ(a.pure)
 gui = EXE(pyz, a.scripts, [], exclude_binaries=True, name="GO-Forward",
-          console=False, contents_directory="_internal")
+          console=False, upx=False, contents_directory="_internal")
 worker = EXE(pyz, a.scripts, [], exclude_binaries=True, name="GO-Forward-worker",
-             console=True, contents_directory="_internal")
-coll = COLLECT(gui, worker, a.binaries, a.datas, name="GO-Forward")
+             console=True, upx=False, contents_directory="_internal")
+coll = COLLECT(gui, worker, a.binaries, a.datas, upx=False, name="GO-Forward")

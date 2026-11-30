@@ -49,6 +49,35 @@ def dispatch_script(root: Path, arguments: list[str]) -> int:
     return 0
 
 
+def taskkill_executable() -> str:
+    """Return the absolute System32 taskkill path so PATH cannot shadow it."""
+    system_root = os.environ.get("SystemRoot") or os.environ.get("WINDIR") or r"C:\Windows"
+    return str(Path(system_root) / "System32" / "taskkill.exe")
+
+
+def stop_process_tree(process: subprocess.Popen | None, timeout: float = 10.0) -> None:
+    """Stop the dashboard worker and its children, escalating to ``kill()``."""
+    if process is None or process.poll() is not None:
+        return
+    try:
+        subprocess.run(
+            [taskkill_executable(), "/PID", str(process.pid), "/T", "/F"],
+            capture_output=True,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            check=False,
+            timeout=timeout,
+        )
+    except (OSError, subprocess.SubprocessError):
+        pass
+    if process.poll() is None:
+        process.terminate()
+    try:
+        process.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait(timeout=timeout)
+
+
 def serve(root: Path, port: str) -> int:
     from streamlit.web import cli
 
@@ -57,6 +86,7 @@ def serve(root: Path, port: str) -> int:
         "--server.address=127.0.0.1", f"--server.port={port}",
         "--server.headless=true", "--server.fileWatcherType=none",
         "--browser.gatherUsageStats=false", "--global.developmentMode=false",
+        "--server.enableXsrfProtection=true", "--server.enableCORS=true",
     ]
     return cli.main()
 
@@ -92,11 +122,7 @@ def desktop(root: Path) -> int:
         started = time.monotonic()
 
         def stop() -> None:
-            if process.poll() is None:
-                subprocess.run(
-                    ["taskkill", "/PID", str(process.pid), "/T", "/F"],
-                    capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW, check=False,
-                )
+            stop_process_tree(process)
             window.destroy()
 
         def poll() -> None:
@@ -126,9 +152,7 @@ def desktop(root: Path) -> int:
         messagebox.showerror("GO-Forward could not start", str(exc))
         return 1
     finally:
-        if process is not None and process.poll() is None:
-            process.terminate()
-            process.wait(timeout=10)
+        stop_process_tree(process)
         if log_handle is not None:
             log_handle.close()
 

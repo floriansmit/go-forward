@@ -1,0 +1,107 @@
+[
+  {
+    "id": "SCI-1",
+    "verdict": "CONFIRMED",
+    "final_severity": "high",
+    "reason": "Quote and lines 126-127 are exact; the percent/fraction test is per cell. On the real T>Map example appended to gassum_base and run with the Tab 4 default config and the first 'poro' option (INTERGRANULAR_POROSITY_P10, vol %), 283 cells with 0<phi<=1 vol% are written as DFNPorosity 0.009-0.985 and 192 of them hit the 0.01 GPa Young floor, with GeomechSource=1. The title's '50-100%' is loose (actual range 0.9-98.5%); otherwise accurate.",
+    "reproduction": "Re-read scripts/assign_geomechanical_properties.py:105-151 and dashboard/streamlit_app.py:3511-3521; ran evidence/verify_O1/pipeline_check.py (output evidence/verify_O1/pipeline_check_output.txt) and evidence/o1/tmap_unit_stats.py on reference_examples/tmap_example/gassum_base_tmap.txt (283/293/211 cells)."
+  },
+  {
+    "id": "SCI-2",
+    "verdict": "CONFIRMED",
+    "final_severity": "high",
+    "reason": "streamlit_app.py:4424-4431 hard-codes the defaults and :4489 rebuilds the saved config from that dict plus seven per-row fields, so saved phi_c/exponent/cement/stress factors are dropped on every Save/Write and have no widget; the script branches only on 'shale_porosity_stress' (lines 129-138), so carbonate, crystalline and misspelt names all use the sandstone law. Caveats: the bundled Reef demo tops out at phi 0.26 so it does not collapse there, and the limestone phi_c of 0.60 is source-dependent (the Nur et al. 1995 abstract gives 0.30-0.40 for limestones and 0.60 for chalks); the chalk argument is unaffected.",
+    "reproduction": "Re-read dashboard/streamlit_app.py:2263-2289 and 4409-4501 plus the script; reviewed evidence/o1/geomech_repro_output.txt; ran evidence/o1/demo_poro_stats.py; resolved the three DOIs in OpenAlex and checked phi_c values via Consensus (Nur et al. 1995)."
+  },
+  {
+    "id": "SCI-3",
+    "verdict": "DOWNGRADE",
+    "final_severity": "medium",
+    "reason": "Facts verified: DIPAZIMUTH is the top-horizon down-dip direction (checkbox default True, line 4440), it is auto-selected as EhminAziProperty (line 945), Michael's file labels the keyword 'Property name in Petrel : EhminAzi', and on Gassum the histogram [357,192,112,76,97,294,318,410] reproduces with a median top dip of only 1.75 degrees. But it is a visible, labelled, user-overridable modelling default that mirrors the reference config's 'EhminAziProperty DIPAZIMUTH', with units and frame handled correctly: an unjustified assumption rather than a demonstrably wrong result, so medium fits the scale (borderline high because it is the default path).",
+    "reproduction": "Re-read scripts/assign_geomechanical_properties.py:31-65 and dashboard/streamlit_app.py:937-962, 4438-4453, 4617-4627; ran evidence/verify_O1/pipeline_check.py (histogram) and evidence/verify_O1/dip_magnitude.py (output evidence/verify_O1/dip_magnitude_output.txt); Lisle 1994 and Zoback 2007 DOIs resolve in OpenAlex."
+  },
+  {
+    "id": "SCI-4",
+    "verdict": "CONFIRMED",
+    "final_severity": "high",
+    "reason": "Reproduced on real data: with the default route (fallback off) 13,755 of 74,240 cells (facies 1 and 2) reach the --dfn-minimal handoff grid as -77777 in YOUNGSMODPA, POISSONSRATIO, DFNPOROSITY, FRICTIONCOEFFICIENT and FRACTUREENERGY with ACTNUM=1, touching 1,311 of 1,856 I/J columns (70.6%). Static IL of the exe supports the inferred effect: values are skipped only when NaN, ACTNUM is never queried, and the Young/Poisson check only prints a message, so K-averaged Poisson, friction and Gc go strongly negative. Not executed in the DFM (forbidden); the recommended ACTNUM=0 mask would not work with this exe.",
+    "reproduction": "Ran evidence/verify_O1/pipeline_check.py and evidence/verify_O1/sentinel_columns.py (outputs alongside); disassembled the exe statically with dnfile/dncil (evidence/verify_O1/il_dump.py -> evidence/verify_O1/dfm_il.txt, excerpts in evidence/verify_O1/il_excerpts.txt); re-read scripts/crop_grdecl.py:168-199."
+  },
+  {
+    "id": "SCI-5",
+    "verdict": "DOWNGRADE",
+    "final_severity": "low",
+    "reason": "The central claim is refuted: the exe stores CrackSurfaceEnergy as 'Gc' and computes Kc = sqrt(Gc*E/(1-nu^2)) (MechanicalProperties::get_Kc), i.e. the critical energy release rate, so feeding FractureEnergy (G_c) is consistent and the proposed gamma = G_c/2 conversion would introduce a 2x error. What remains is that the per-formula presets (30-100 J/m2, lines 3538-3541) are uncited and 10-33x below the scalar default of 1000 J/m2 (line 4647), a default-consistency and documentation item.",
+    "reproduction": "Static IL: evidence/verify_O1/il_excerpts.txt (get_Kc); re-read dashboard/streamlit_app.py:922-929, 3537-3542, 4646-4647 and reference_examples/michael_dfn_example/FaultedGridGeometryPropertyTest.txt; Atkinson & Meredith 1987 and Welch et al. 2019 DOIs resolve in OpenAlex."
+  },
+  {
+    "id": "SCI-6",
+    "verdict": "CONFIRMED",
+    "final_severity": "medium",
+    "reason": "The implemented law and defaults match the quote; docs/workflows/siliciclastics.md:50 attributes the n-power form to 'Nur et al., Mavko et al.' although the critical-porosity model is linear in the dry moduli, and the UI (line 4408) calls E_ref the zero-porosity modulus while the presets (35/45/60 GPa) sit far below mineral E (quartz ~95, calcite ~84 GPa). Shale exp(-2*phi) spans only e^1 = 2.7x between phi 0.05 and 0.55, and the stress term is fixed at 0.",
+    "reproduction": "Re-read scripts/assign_geomechanical_properties.py:126-142, docs/workflows/siliciclastics.md:48-62 and dashboard/streamlit_app.py:4408; recomputed the numbers by hand; Nur 1998, Phani & Niyogi 1987, Mavko 2009 and Chang 2006 DOIs resolve in OpenAlex."
+  },
+  {
+    "id": "SCI-7",
+    "verdict": "CONFIRMED",
+    "final_severity": "medium",
+    "reason": "The fallback defaults (0.55, 0.00046 1/m, 0.015 MPa/m) are profile-independent at streamlit_app.py:4424-4430 and only the labels change in shale_fallback_controls; 0.55*exp(-0.00046*2025) = 0.217 and E = 60*(1-0.217/0.4)^2 = 12.6 GPa check out, and MVP rows default to the sandstone formula (line 4465). Mitigations keep it at medium at most: the fallback is opt-in, its values are shown, editable and captioned as provisional, and the 20% stress-gradient mismatch has no numerical effect by default (stress_factor 0, stress property not passed on).",
+    "reproduction": "Re-read dashboard/streamlit_app.py:2213-2260, 4424-4437, 4460-4470 and script lines 115-122; reviewed the cryst_fallback cases in evidence/o1/geomech_repro_output.txt; Sclater & Christie 1980 and Athy 1930 DOIs resolve."
+  },
+  {
+    "id": "SCI-8",
+    "verdict": "CONFIRMED",
+    "final_severity": "medium",
+    "reason": "The three statements exist and contradict each other (Tab 4 caption line 4453, handoff flag line 4760 with crop_grdecl.py:195-196, WORKFLOW.md:190). Static IL now pins the unit: the exe uses the EhminAzi property directly in radians (wraps by pi, Math.Sin/Cos, Math.Atan; no pi/180 constant), so the handoff conversion is correct, the caption's 'values are degrees' inference and WORKFLOW.md's 'Tab 4 writes radians' are wrong, and the pipeline has no numerical unit error. It stays a misleading docs/UI finding.",
+    "reproduction": "Static IL excerpts in evidence/verify_O1/il_excerpts.txt (Program::Main azimuth block); ran evidence/o1/exe_consts.py; re-read the cited lines and reference_examples/michael_dfn_example/FaultedGridGeometryPropertyTest.GRDECL:99-105."
+  },
+  {
+    "id": "SCI-9",
+    "verdict": "REJECTED",
+    "final_severity": "low",
+    "reason": "The speculated N-S mirror does not occur. Static IL shows ShadowGrid::BuildGrid reads MAPAXES, SetLocalCoordinateSystem builds unit X/Y axes from it (reflection included), and RebuildPillars passes every COORD pillar through GetPointInGlobalCoordinates, so the DFM works in the same map frame in which GO-Forward fits the azimuth. The descriptive facts (south-pointing Y on the demos, translation-only reference MAPAXES, no repo test) are true, but there is no defect behind them.",
+    "reproduction": "Static IL: evidence/verify_O1/dfm_il.txt methods ShadowGrid::SetLocalCoordinateSystem, GetPointInGlobalCoordinates, RebuildPillars and BuildGrid (summary in evidence/verify_O1/il_excerpts.txt); checked the MAPAXES records of the sandbox grids."
+  },
+  {
+    "id": "SCI-10",
+    "verdict": "CONFIRMED",
+    "final_severity": "medium",
+    "reason": "mapaxes_transform (append_best_fit_tmap_to_grdecls.py:96-110) divides the axis vectors by 1000 instead of their length; the demo generator writes 6000 m vectors (create_demo_grdecl_projects.py:108), giving cell centres x 600..35400 and y -29400..5400 for a 0..6000 m grid, and unit-length MAPAXES would shrink a grid 1000x. The DFM exe normalises the same axes by length, so dashboard and DFM coordinates differ 6x on the Crystalline and Carbonate demos.",
+    "reproduction": "Ran evidence/verify_O1/mapaxes_check.py (output evidence/verify_O1/mapaxes_check_output.txt) and evidence/verify_O1/dip_magnitude.py; static IL of SetLocalCoordinateSystem (set_Length 1.0)."
+  },
+  {
+    "id": "SCI-11",
+    "verdict": "CONFIRMED",
+    "final_severity": "medium",
+    "reason": "The quoted sentences are at docs/workflows/carbonates.md:49, crystalline.md:34-35 and siliciclastics.md:54, and the code has no mineral-moduli mixing, a fixed phi_c of 0.40, and no per-rock-type K_Ic, stress-gradient or fluid-pressure inputs in Tab 4 (the only stress gradient is the single global fallback value).",
+    "reproduction": "grep of docs/workflows/*.md for the quoted phrases; re-read dashboard/streamlit_app.py:4470, 4489 and the script."
+  },
+  {
+    "id": "SCI-12",
+    "verdict": "CONFIRMED",
+    "final_severity": "low",
+    "reason": "cohesion_mpa and tensile_strength_mpa are in `required` (line 107) but never appear in `results`; the exe has no cohesion or tensile input, while the UI lists them as DFM inputs (lines 4398, 4408). Through the dashboard both keys are always written, so the facies wipe-out only affects hand-written CLI configs.",
+    "reproduction": "Re-read script lines 100-151; ran evidence/o1/exe_strings.py with 'cohes|tensile' on the exe; grep of the reference config and dashboard."
+  },
+  {
+    "id": "SCI-13",
+    "verdict": "CONFIRMED",
+    "final_severity": "low",
+    "reason": "Reproduced: the script writes keyword DFNEFFECTIVESTRESS (the '_mpa' suffix is stripped by normalized_property_key), crop_grdecl.py:179-183 allow-lists DFNEFFECTIVESTRESS_MPA so the handoff grid omits it, and with no stress property selected every value is -77777; the captions at lines 2259 and 4542 say otherwise. No DFM keyword consumes it, so the effect is a misleading label only.",
+    "reproduction": "evidence/verify_O1/pipeline_check_output.txt: 'keywords written' and 'handoff keywords' lists and 'DFNEFFECTIVESTRESS unique: [-77777.]'."
+  },
+  {
+    "id": "SCI-14",
+    "verdict": "CONFIRMED",
+    "final_severity": "low",
+    "reason": "The selector matches cement/quartz/calcite/dolomite/anhydrite/gypsum (lines 3512-3515) and the multiplier is linear, 1 + cement_factor*C with factor 2 (script line 138), so an 80% dolomite field gives 2.6x. Correctly filed as a low-severity improvement; the UI already says the multiplier needs calibration.",
+    "reproduction": "Re-read dashboard/streamlit_app.py:3511-3526, 4395 and script lines 127, 138; DOI 10.1190/1.1444059 (Dvorkin & Nur 1996) resolves in OpenAlex."
+  },
+  {
+    "id": "SCI-15",
+    "verdict": "CONFIRMED",
+    "final_severity": "medium",
+    "reason": "tests/test_geomechanics.py:28-60 compute the formulas inline and import only horizon_smoothed_dip_azimuth and valid; coverage of the script is 29% with lines 69-175 missed, and no test covers the crop handoff of geomechanical keywords, so SCI-1, SCI-4 and SCI-13 are invisible to CI.",
+    "reproduction": "Read tests/test_geomechanics.py in full; evidence/baseline.md:70 and evidence/h2/03_pytest_cov_scripts.log:11; grep of tests/ for assign_geomechanical_properties and crop_grdecl."
+  }
+]

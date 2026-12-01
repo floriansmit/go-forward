@@ -1,0 +1,86 @@
+[
+ {
+  "id": "TEST-1",
+  "verdict": "DOWNGRADE",
+  "final_severity": "medium",
+  "reason": "Facts hold: .github/workflows/windows-portable.yml is the only workflow, triggers are workflow_dispatch and v* tags (lines 3-6), pytest runs only at line 21 inside the release build, and there is no ruff or docs step. It is a process gap, not wrong results, a main-path crash or a licence risk, so it is medium on the scale. The gap already shows: the strict docs build fails at this commit and ruff reports 98 findings.",
+  "reproduction": "Read .github/workflows/windows-portable.yml and listed .github/ and the repo root (no other CI, pre-commit, tox or nox config). Cross-checked against evidence/baseline.md runs 2 and 5-prime."
+ },
+ {
+  "id": "TEST-2",
+  "verdict": "DOWNGRADE",
+  "final_severity": "medium",
+  "reason": "Reproduced: the documented default command exits 1 at the last step with the quoted ValueError, because neither the reservoir_quality profile nor the reference T>Map header contains mean/stdev columns. Severity is overstated (borderline): the failure is loud, it is the final optional Petrel export of a demo-regeneration helper, all 76 other outputs are written, and the dashboard path passes --include-columns and does not hit the error.",
+  "reproduction": "Own full run of regenerate_synthetic_outputs.py in $SANDBOX/evidence/verify_S3/srccopy: $SANDBOX/evidence/verify_S3/run_default.log (ValueError at line 176, real 6m3s, exit 1). Direct writer calls with and without --include-columns: $SANDBOX/evidence/verify_S3/t2/petrel_writer_direct.log (exit 1 without, exit 0 with). Read dashboard/streamlit_app.py:912,4217."
+ },
+ {
+  "id": "TEST-3",
+  "verdict": "CONFIRMED",
+  "final_severity": "high",
+  "reason": "Reproduced at scripts/assign_geomechanical_properties.py:126-127: 0.5 vol% and exactly 1.0 vol% porosity are read as fractions 0.5 and 1.0, giving E = 1e7 Pa against 39 GPa expected, with no warning; 0.8 vol% cement gives a cement factor of 2.6 instead of 1.016. It is plausible use: the real Geocosm export shipped in reference_examples has 293 of 60485 Intergranular porosity P50 values (0.48%) in (0,1] vol%, although Total porosity P50 has none.",
+  "reproduction": "Own repro $SANDBOX/evidence/verify_S3/t3/repro_t3.py (porosity and cement cases). Prevalence count on reference_examples/tmap_example/gassum_base_tmap.txt: $SANDBOX/evidence/verify_S3/t3/count_subpercent.py, output in count_subpercent.log."
+ },
+ {
+  "id": "TEST-4",
+  "verdict": "DOWNGRADE",
+  "final_severity": "medium",
+  "reason": "Real: tests/test_geomechanics.py:28-60 compute the formulas locally and never call main(), where the real formulas live. Flipping the sign in both formula branches and changing the Pa conversion from 1e9 to 1e6 in a copy leaves all 37 tests passing. One detail is wrong: the file would not pass if the script were deleted, because line 8 imports valid and horizon_smoothed_dip_azimuth from it. A test-quality gap is medium on the scale; it is the enabler for TEST-3, not itself a wrong result.",
+  "reproduction": "Mutation test on a copy: $SANDBOX/evidence/verify_S3/mutate.py applied to $SANDBOX/evidence/verify_S3/mut, result in $SANDBOX/evidence/verify_S3/mutation_result.log (37 passed with 7 mutations; a control mutation of crop_cells fails 1 test, proving the mutated copy was the code under test)."
+ },
+ {
+  "id": "TEST-5",
+  "verdict": "DOWNGRADE",
+  "final_severity": "medium",
+  "reason": "Coverage figures match the Phase 0 table exactly, and the Best-fit appender test is as weak as described: writing 12345 for matched cells, 0 instead of -77777 for unmatched cells and reversing cell order still passes every test. Missing coverage is a regression risk (maintainability), not a demonstrated wrong result or crash, so medium.",
+  "reproduction": "Compared against evidence/baseline.md coverage tables; read tests/test_pointset_appenders.py:40-51; mutation of append_properties in $SANDBOX/evidence/verify_S3/mutate.py, result in $SANDBOX/evidence/verify_S3/mutation_result.log."
+ },
+ {
+  "id": "TEST-6",
+  "verdict": "CONFIRMED",
+  "final_severity": "medium",
+  "reason": "The single 3x3x2 fixture is regular, fully active, has vertical pillars and no sentinel or percent data, and z is asserted for two cells only. One sub-claim is wrong: MAPAXES is not identity. The fixture writes 0 0 0 300 300 300, which under the code's /1000 convention scales by 0.3 and flips Y, so cell 0 is at (15, 285), not (50, 50) as the test comments assume. No test asserts X or Y, which strengthens the finding.",
+  "reproduction": "Read tests/conftest.py:9-137 and tests/test_grdecl_geometry.py. Computed fixture centres with $SANDBOX/evidence/verify_S3/t6_fixture_centres.py (centre[0] = (15.0, 285.0, -1025.0))."
+ },
+ {
+  "id": "TEST-7",
+  "verdict": "CONFIRMED",
+  "final_severity": "medium",
+  "reason": "Verified by mutation: wrong corner selection in crop_zcorn, transposed pillar indexing in crop_coord, and swapped X/Y, negated Z and CellIndex+7 in the Best-fit builder all pass the suite; flip_j and invert_z are never True in any test. One overstatement: test_crop_cells_dimensions does assert exact values (it caught the control mutation), so the only-output-lengths claim applies to crop_coord and crop_zcorn.",
+  "reproduction": "Read tests/test_crop_grdecl.py, tests/test_demo_generators.py, tests/test_pointset_builders.py. $SANDBOX/evidence/verify_S3/mutate.py and $SANDBOX/evidence/verify_S3/mutation_result.log."
+ },
+ {
+  "id": "TEST-8",
+  "verdict": "CONFIRMED",
+  "final_severity": "medium",
+  "reason": "All quoted floors and the lock versions match (requirements-dashboard.txt 1-4, pyproject.toml 7-12, 21-26 and 33-36, uv.lock streamlit 1.62.0), pyinstaller is absent from uv.lock and installed at windows-portable.yml:20, and the pip route is documented in README.md:98 and quickstart.md:24. The streamlit>=1.36 floor also admits versions older than the st.fragment API the dashboard uses at streamlit_app.py:1331 (added in 1.37 from memory, not checked here).",
+  "reproduction": "Read requirements-dashboard.txt, pyproject.toml, .github/workflows/windows-portable.yml; grepped uv.lock for package versions and for pyinstaller; grepped the docs for requirements-dashboard."
+ },
+ {
+  "id": "TEST-9",
+  "verdict": "CONFIRMED",
+  "final_severity": "low",
+  "reason": "stable_noise hashes name, rounded coordinates, facies and row_index with blake2b, and there is no random or seed use in scripts/ or the orchestrator. A third independent full run gave sha256 identical to S3's run A for 61 of 76 files, including every point set and synthetic return; the 15 differing files are the Union, Control and Uber 03_ GRDECLs. No generator version is recorded.",
+  "reproduction": "Read scripts/generate_synthetic_tmap_data.py:111-114,257,317,359. Hashes of own run in $SANDBOX/evidence/verify_S3/hash_verify.txt compared with evidence/s3/hash_a.txt: $SANDBOX/evidence/verify_S3/hash_compare.log."
+ },
+ {
+  "id": "TEST-10",
+  "verdict": "CONFIRMED",
+  "final_severity": "medium",
+  "reason": "Reproduced: Union, Control and Uber outputs contain 0 occurrences of the word synthetic in name or content (Control even says 'T>Map properties interpolated'), and embed the absolute point-set folder, which is the only differing line between runs. Exact lines are union:119, control:169, uber:179, petrel writer:133. One correction: the dashboard does write run_manifest.json for DFN runs (streamlit_app.py:4773-4774), so the no-manifest claim holds only for the T>Map handoff scripts.",
+  "reproduction": "Diff and grep on own run outputs in $SANDBOX/evidence/verify_S3/srccopy/data/MVP_Gassum_mvp: $SANDBOX/evidence/verify_S3/hash_compare.log. Grepped scripts/ and dashboard/ for sha256, hashlib, manifest and provenance; read append_best_fit_tmap_to_grdecls.py:295,547-553."
+ },
+ {
+  "id": "TEST-11",
+  "verdict": "REJECTED",
+  "final_severity": "low",
+  "reason": "Not reproducible: in the same sandbox venv, 'uv run --no-sync mkdocs build --strict' and 'uv run --no-sync pytest' now spawn normally (pytest: 37 passed), while never-run launchers such as coverage.exe and idna.exe still give Permission denied. The Phase 0 error was a transient machine-level block on new executables, not a repo defect. The documented command does fail, but on the strict-mode link warning from docs/legal/third_party.md:22, which the proposed switch to python -m mkdocs does not fix.",
+  "reproduction": "$SANDBOX/evidence/verify_S3/t11_entrypoints.log (launcher --version checks, bare uv run mkdocs build --strict into $SANDBOX/evidence/verify_S3/site, bare uv run pytest). Read docs/getting_started/quickstart.md:66-74 and docs/developer/testing.md:12-18."
+ },
+ {
+  "id": "TEST-12",
+  "verdict": "CONFIRMED",
+  "final_severity": "low",
+  "reason": "Facts hold: the build job runs on windows-latest only, pytest has no coverage option, smoke_test.py runs only in the release build, and all five actions use major tags. Two points soften it: Windows-only is by design for a product that bundles a Windows executable, and the top-level permission is contents: read, with write scoped to the release job, which runs only download-artifact@v4 and softprops/action-gh-release@v2. Low as a hardening improvement is right.",
+  "reproduction": "Read .github/workflows/windows-portable.yml:1-48."
+ }
+]

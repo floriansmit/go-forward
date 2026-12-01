@@ -1,0 +1,86 @@
+[
+ {
+  "id": "PKG-1",
+  "verdict": "CONFIRMED",
+  "final_severity": "medium",
+  "reason": "Locally verified: the notices record only a SHA-256 (it matches the file), the PE resources say 2.4.2.0 / 'Copyright (c) 2026' / empty CompanyName, there is no Authenticode signature, and neither the dashboard, the run manifest (records only the path) nor CI checks the hash or version. Two sub-claims are inaccurate: the exe was first added in 05811c0 under scripts/ and only renamed in 7e23a9e, and the target framework is .NET Framework 4.7.2 (v4.0.30319 is the CLR metadata version). The upstream tag v2.4.2 / 'no release asset' claim was not re-checked (network rule) and S6 saved no API output for it.",
+  "reproduction": "sha256sum of the exe; evidence/verify_S6/pe_strings.py (version strings, security directory size 0); git log --follow 121cc41 -- external-tools/DFMGenerator/DFMGenerator_GRDECL.exe; grep of 'executable' in dashboard/streamlit_app.py:4773 and scripts/run_dfn_generator.py:28."
+ },
+ {
+  "id": "PKG-2",
+  "verdict": "CONFIRMED",
+  "final_severity": "low",
+  "reason": "Licence text and attribution are shipped and no version or tag is linked, so the improvement stands at low. The evidence understates the difference: against S6's own saved upstream copy, the shipped file is the generic Apache template ending 'Copyright [yyyy] [name of copyright owner]' while upstream reads 'Copyright 2021 Technical University of Denmark', so the upstream copyright holder is not reproduced anywhere. Apache 4(b) only requires notices on modified files, so the missing 'unmodified' statement is not itself a compliance gap; the upstream file was not re-downloaded.",
+  "reproduction": "Whitespace-normalised diff of external-tools/DFMGenerator/LICENSE-Apache-2.0.txt against evidence/s6/upstream_LICENSE.txt (two hunks: a re-wrapped paragraph and the appendix copyright line); read THIRD_PARTY_NOTICES.md and docs/legal/third_party.md."
+ },
+ {
+  "id": "PKG-3",
+  "verdict": "DOWNGRADE",
+  "final_severity": "low",
+  "reason": "The part the finding left as speculation resolves against it: packaging/go_forward.spec:19 copy_metadata('streamlit', recursive=True) plus collect_all collects 41 whole dist-info directories, covering every runtime distribution in the venv, and 40 of them contain licence files (only streamlit's own dist-info has none). What remains is no consolidated notice file, no CPython/Tcl-Tk licence, and no licence file tied to Streamlit itself. No build was run, so the content of _internal is inferred from PyInstaller's own hook function.",
+  "reproduction": "evidence/verify_S6/pyi_metadata.py, run with PyInstaller 6.22.3 from evidence/verify_S6-venv and PYTHONPATH on the sandbox site-packages; output in evidence/verify_S6/pyi_metadata.out."
+ },
+ {
+  "id": "PKG-4",
+  "verdict": "CONFIRMED",
+  "final_severity": "low",
+  "reason": "scipy appears only in packaging/go_forward.spec:10 (not line 9) and the dev extra at pyproject.toml:25; no script, dashboard, test or packaging file imports it, yet it adds about 107 MB uncompressed (scipy 87 MB + scipy.libs 20 MB) to the bundle. The 'plain uv sync build would fail' sub-claim is wrong: collect_all on a package that is not installed logs two warnings and returns empty lists in PyInstaller 6.22.3.",
+  "reproduction": "grep -rniw scipy over the sandbox excluding .venv; du -sm on the venv package dirs; collect_all('definitely_not_installed_pkg_xyz') at the end of evidence/verify_S6/pyi_metadata.py."
+ },
+ {
+  "id": "PKG-5",
+  "verdict": "DOWNGRADE",
+  "final_severity": "low",
+  "reason": "The headline is partly wrong: docs/assets/logos/EU-Logo.png is the standard emblem lockup carrying the words 'Funded by the European Union', so a funding statement is shown at README.md:5 and docs/index.md:5. What is missing is the 'views and opinions expressed' disclaimer and any programme or grant number, and the logos are not excluded from the MIT statement at README.md:196. Whether the grant agreement requires more for a code repository cannot be checked from the repo, and the fix is one paragraph.",
+  "reproduction": "Viewed docs/assets/logos/EU-Logo.png; grep -rniE 'funded|funding|emblem|disclaimer|grant|horizon|european|views and opinions' over README.md, WORKFLOW.md, docs, dashboard and mkdocs.yml (only the two alt texts match); ls docs/legal."
+ },
+ {
+  "id": "PKG-6",
+  "verdict": "CONFIRMED",
+  "final_severity": "medium",
+  "reason": "All five actions use mutable major tags, softprops/action-gh-release@v2 runs with contents: write, PyInstaller is installed outside uv.lock (no pyinstaller entry in the lock), any v* tag triggers a release, SHA256.txt is Format-List output, and there is no signing or attestation. One sub-claim is overstated: .python-version pins Python to 3.12, so only the patch level and the uv version float. The cited range 13-52 exceeds the 48-line file.",
+  "reproduction": "Read .github/workflows/windows-portable.yml in full; cat .python-version; grep -n pyinstaller uv.lock pyproject.toml (no match)."
+ },
+ {
+  "id": "PKG-7",
+  "verdict": "CONFIRMED",
+  "final_severity": "medium",
+  "reason": "Facts verified: gassum_base_tmap.txt is a 30.8 MB tracked blob described at reference_examples/README.md:5 as 'the final real T>Map point-set export', data/ is about 43 MB, the spec bundles all tracked files under data/ and reference_examples/, and no file states a data owner, licence or publication permission. Whether rights are actually missing cannot be determined from the repo, so the risk stays 'possible'. The recommendation to drop reference_examples from the bundle would break runtime code, because the dashboard and two scripts read these files.",
+  "reproduction": "find/du on reference_examples and data; git ls-tree -r -l 121cc41 -- reference_examples; grep for provenance/licence/owner terms across README, docs and dashboard docs (no match); grep of reference_examples in dashboard/streamlit_app.py:59-61, scripts/generate_synthetic_tmap_data.py:16 and scripts/prepare_geocosm_cellindex_handoff.py:21."
+ },
+ {
+  "id": "PKG-8",
+  "verdict": "CONFIRMED",
+  "final_severity": "low",
+  "reason": "packaging/desktop_launcher.py:26-28 (cited as 21-26) seeds a project only when its folder is absent and writes no version marker, so an upgrade never refreshes existing demo projects. 'No restore path exists' is overstated: deleting or renaming the seeded folder makes the next launch re-seed it from the new bundle, although this is undocumented.",
+  "reproduction": "Read packaging/desktop_launcher.py:19-30, tests/test_desktop_launcher.py:15-29 and docs/developer/windows-portable.md:33-35."
+ },
+ {
+  "id": "PKG-9",
+  "verdict": "CONFIRMED",
+  "final_severity": "low",
+  "reason": "Reproduced on Windows: a second open('w') on dashboard.log succeeds, truncates it, and the first worker keeps writing at its old offset, leaving a NUL-padded log (no OSError). poll() stops rescheduling once the server is ready, and also after the 120 s timeout, so a slow start leaves 'Open dashboard' disabled permanently, which the finding did not mention. Cited line numbers are off (actual: 33-36, 78, 94-118); the process-tree kill of DFM jobs is documented at docs/developer/windows-portable.md:27-29.",
+  "reproduction": "evidence/verify_S6/log_trunc.py (size 69 -> 0 after the second open; final file has 46 NUL bytes); read packaging/desktop_launcher.py:33-36, 78, 94-118."
+ },
+ {
+  "id": "PKG-10",
+  "verdict": "DOWNGRADE",
+  "final_severity": "low",
+  "reason": "The coverage description is accurate, but the stated impact is overstated. The 14 scripts the smoke test does not run import no module beyond those already exercised, the DFM exe is bundled by construction from git ls-files, configure_workspace/available_port/dispatch_script are covered by tests/test_desktop_launcher.py in the same workflow, and docs/developer/windows-portable.md:45-48 requires a manual per-profile test before release. The material remaining gap is that GO-Forward.exe (the tkinter GUI entry point) is never launched and the legal files and exe hash are not asserted.",
+  "reproduction": "Read packaging/smoke_test.py and tests/test_desktop_launcher.py; evidence/verify_S6/script_imports.py (AST import closure of all 18 scripts and the dashboard against the smoke-tested set: no extra modules)."
+ },
+ {
+  "id": "PKG-11",
+  "verdict": "CONFIRMED",
+  "final_severity": "medium",
+  "reason": "The quoted expressions exist at dashboard/streamlit_app.py:1687 and 1729, and with POSIX path strings every project sub-folder is rejected as 'Unsafe project path' while the project directory itself passes, so 'remove generated workflow data' always fails off Windows (fail-safe, no data loss). taskkill at 1218 and the Windows-only exe are as described, and README.md marks only the winget line as Windows-only with no platform statement. Verified by code reading and a string-level repro, not by running on Linux.",
+  "reproduction": "evidence/verify_S6/posix_containment.py (PurePosixPath: sub-folder rejected True; PureWindowsPath: False); read dashboard/streamlit_app.py:1209-1238, 1675-1730, 1805-1830; grep for windows|linux|macos|platform in README.md, WORKFLOW.md and docs."
+ },
+ {
+  "id": "PKG-12",
+  "verdict": "CONFIRMED",
+  "final_severity": "low",
+  "reason": "pyproject.toml:7-12 requires numpy>=2.5.2, pandas>=3.0.5, plotly>=6.9.0 and streamlit>=1.62.0, while requirements-dashboard.txt allows streamlit>=1.36, plotly>=5.20, pandas>=2.0 and numpy>=1.24 with no lock, and the description at pyproject.toml:4 is still 'Add your description here'. A fresh pip install resolves to current versions, so the practical exposure is stale environments only.",
+  "reproduction": "cat -n pyproject.toml requirements-dashboard.txt; read README.md:94-103 (the 'conventional Python environment' route)."
+ }
+]

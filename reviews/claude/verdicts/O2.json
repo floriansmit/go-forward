@@ -1,0 +1,114 @@
+[
+  {
+    "id": "METH-1",
+    "verdict": "CONFIRMED",
+    "final_severity": "critical",
+    "reason": "Build numbers realizations by position in the --grdecl list while the append re-derives them from sorted(grdecl_dir) and has no --grdecl option; the dashboard passes the multiselect subset to the build only. Worse than reported: st.multiselect returns selection order, so merely deselecting and reselecting a model reorders the build list and shifts all five realizations with no zero-coverage hint.",
+    "reproduction": "Re-read build_...union_pointsets.py:66-105, append_...union...py:104-127, streamlit_app.py:2886-2900,3902-3954. Re-ran evidence/o2/e2_e3_e4_mini_experiments.py into evidence/verify_O2/mini_rerun (output evidence/verify_O2/rerun_e2_e3_e4.txt): r_a (all shale) -> [100,101,-77777,-77777], r_b -> [200..203], r_c -> all -77777. Own check evidence/verify_O2/v2_multiselect_order.py (in-process AppTest, evidence/verify_O2/v2_output.txt): order after unselect+reselect of 'a' is [b,c,d,e,a]."
+  },
+  {
+    "id": "METH-2",
+    "verdict": "CONFIRMED",
+    "final_severity": "high",
+    "reason": "The per-cell rule at assign_geomechanical_properties.py:126-127 is real and bites on the bundled real return: the dashboard's default porosity pick after a default append (first keyword containing 'poro' = INTERGRANULAR_POROSITY_P10) has 283 valid cells in (0,1] vol %, of which 192 collapse to E=0.01 GPa beside ~84 GPa neighbours, all flagged GeomechSource=1. Total porosity P50 (min 4.76 vol %) is unaffected, so impact depends on the property chosen; R Calc P10 = 0.80 vol % gives cement factor 2.6 instead of 1.016.",
+    "reproduction": "Own scripts: evidence/verify_O2/v1_real_tmap.py (evidence/verify_O2/v1_output.txt: 283/293/211 cells in (0,1] for intergranular porosity P10/P50/P90; R Calc P10 = 0.8003 in 21,465 cells); real return appended to gassum_base and run through the CLI by evidence/verify_O2/v4_real_geomech.py (evidence/verify_O2/v4_output.txt). Re-ran evidence/o2/e8_unit_detection.py (evidence/verify_O2/rerun_e8.txt) with identical output. Default property order checked at streamlit_app.py:3511-3521 and :4208-4211."
+  },
+  {
+    "id": "METH-3",
+    "verdict": "CONFIRMED",
+    "final_severity": "medium",
+    "reason": "All three interpolators (control :125-142, uber :128-146, reduced best-fit :516-520) call float() on the bracketing samples with no sentinel filter, unlike valid_number at :387-392; one -77777 inside a series yields -38878.5 in neighbouring cells. The trigger is absent from the reference return (0 mixed series of 7,523), so likelihood is unproven; the consequence when triggered is severe because -38878.5 passes valid() in geomechanics.",
+    "reproduction": "Re-read the three functions. Re-ran E3 from evidence/o2/e2_e3_e4_mini_experiments.py (evidence/verify_O2/rerun_e2_e3_e4.txt): ['20.0','-38878.5','-77777','-38878.5','20.0','20.0']. Independently counted mixed sentinel series in the real return with evidence/verify_O2/v1_real_tmap.py (evidence/verify_O2/v1_output.txt): 0."
+  },
+  {
+    "id": "METH-4",
+    "verdict": "CONFIRMED",
+    "final_severity": "high",
+    "reason": "The column path (append_best_fit_tmap_to_grdecls.py:400-420) keys only on I/J, fills every cell in the column and copies end values beyond the sampled interval, contradicting WORKFLOW.md:47 and :79; the dashboard auto-routes any Best-fit return lacking CellIndex there (streamlit_app.py:4239-4242). Caveats: the path is confined to CellIndex-less (legacy) returns, the docstring declares the facies-agnostic behaviour intentional, and stiffness uses the cell's own facies parameters, so 'sandstone-like' holds only because clean-sandstone is the default formula for every MVP facies.",
+    "reproduction": "Re-read :334-421, :463-474, streamlit_app.py:4228-4252, WORKFLOW.md:47,79, README.md:152. Re-ran E4 (evidence/verify_O2/rerun_e2_e3_e4.txt): facies [2,1,1,1,2,2] -> PORO50 ['25','25','20','15','15','15']."
+  },
+  {
+    "id": "METH-5",
+    "verdict": "DOWNGRADE",
+    "final_severity": "low",
+    "reason": "The code descriptions and all numbers reproduce exactly, but the title overstates: docs/workflows/siliciclastics.md:35-38 describes Best-fit, Union, Control and Uber consistently with what the code does (Uber's per-column all-realization top/base envelope is the entire model depth of that column). The only over-claim is the heading wording at docs/index.md:27; the substantive gap (no cross-realization statistics) is already METH-7.",
+    "reproduction": "Re-read control builder :87-100, uber builder :86-121, docs/index.md:27, docs/workflows/siliciclastics.md:31-38. Re-ran evidence/o2/e5_realization_spread.py (evidence/verify_O2/rerun_e5.txt, identical to the original output). Independent recomputation of facies agreement 45.8-67.6 %, 18.6 % identical in all five, depth range median 25.4 m / p95 89.8 m and 284,980 union points in evidence/verify_O2/v3_grid_stats.py (evidence/verify_O2/v3_output.txt)."
+  },
+  {
+    "id": "METH-6",
+    "verdict": "DOWNGRADE",
+    "final_severity": "low",
+    "reason": "The factual core holds: point sets carry only X, Y, Z, Facies and ids, Control/Uber drop realization identity, and returned burial depth equals -Z. But the impact rests on labelled speculation about T>Map internals and on a weak premise: all five scenario grids have an identical present-day top and base (0.000 m difference), so they are depositional-architecture scenarios inside one structural envelope and a shared burial/thermal history is the natural assumption. This is a documentation note.",
+    "reproduction": "Re-read the three builders' headers and rows. evidence/verify_O2/v1_real_tmap.py (max |burial + Z| = 4.5e-13 m). Own check evidence/verify_O2/v7_top_base.py (evidence/verify_O2/v7_output.txt): max |top - base-case top| and |bottom - base-case bottom| = 0.000 m for all five models. Citations resolved in OpenAlex: Walderhaug 1996 (W2067261112), Lander and Walderhaug 1999 (W2115437113)."
+  },
+  {
+    "id": "METH-7",
+    "verdict": "CONFIRMED",
+    "final_severity": "medium",
+    "reason": "assign_geomechanical_properties.py takes a single --porosity-property and writes one deterministic field per GRDECL; the DFM manifest records one source_grdecl per run; nothing in scripts/ or the dashboard aggregates across realizations or quantiles. The statistical point (per-cell P10 fields are marginals, not a coherent low case) is sound. It is a design limitation rather than a defect.",
+    "reproduction": "Re-read assign_geomechanical_properties.py:68-151, write_petrel_standard_uber_grdecls.py:128-131, streamlit_app.py:4773; grep for percentile/ensemble/aggregate across scripts/ and dashboard/ found only display helpers. Caers 2011 resolved in OpenAlex (W2252798025)."
+  },
+  {
+    "id": "METH-8",
+    "verdict": "CONFIRMED",
+    "final_severity": "medium",
+    "reason": "Independently recomputed: 27,166 of 74,240 base cells have zero thickness, including 26,554 of the 60,485 T>Map-enabled cells (43.9 %) and 21,833 of 30,446 facies-8 cells (71.7 %); none of the five grids has ACTNUM. reduced_indices keeps a cell only once the gap is >= spacing, so 46 % of gaps between kept points exceed the nominal 50 m 'maximum'. No per-cell value is wrong; the harm is wasted T>Map effort, count-weighted statistics and a mislabelled option, so medium is the upper bound.",
+    "reproduction": "Own scripts evidence/verify_O2/v3_grid_stats.py (evidence/verify_O2/v3_output.txt) and evidence/verify_O2/v8_reduced_spacing.py (evidence/verify_O2/v8_output.txt: toy depths 0..150 step 30 at spacing 50 keep [0,30,90,150]; gassum_base 46.2 % of gaps > 50 m). Re-ran evidence/o2/e1_real_tmap_analysis.py (evidence/verify_O2/rerun_e1.txt): 50 m spacing keeps 30.5 %, porosity MAE 0.26 vol %, permeability p95 |log10 error| 0.272, as reported."
+  },
+  {
+    "id": "METH-9",
+    "verdict": "CONFIRMED",
+    "final_severity": "high",
+    "reason": "With a real and a synthetic return side by side in one 02 folder, the Union append silently takes the synthetic values and the Control append mixes both in one series; neither output mentions 'synthetic'. Conversely the Best-fit CellIndex append hard-codes '-- Synthetic T>Map-style properties' into real-data output (:295; only the filename is right). Scope note: the dashboard at 121cc41 has no synthetic button, so synthetic files arise only from the README-documented regenerate script or the generator CLI, and the Best-fit batch append fails loudly on ambiguous candidates.",
+    "reproduction": "Own repro evidence/verify_O2/v6_mixed_provenance.py (evidence/verify_O2/v6_output.txt): Union PORO50 = synthetic values, not the real tag 11.11, for real files named '*_tmap_real' and '*.txt'; Control = ['11.11','12.8158','11.11','12.987','11.11','11.11']; 0 'synthetic' mentions. The real reference return appended to gassum_base (evidence/verify_O2/real_m2/03) carries the 'Synthetic' comment. Re-read generate_synthetic_tmap_data.py:16,121-137,187-210,350-364 and regenerate_synthetic_outputs.py:69-109."
+  },
+  {
+    "id": "METH-10",
+    "verdict": "DOWNGRADE",
+    "final_severity": "medium",
+    "reason": "Reproduced: with default arguments the writer always raises ValueError on headers derived from the real export, so regenerate_synthetic_outputs.py (default --approach All) exits non-zero at its last step and PORO/PERMX can never be produced. But it fails loudly, after all four approaches' primary outputs are written, on a secondary export; the dashboard path does not crash (default column selection writes only FACIES/SATNUM/ROCK/FIPNUM; choosing P50 writes PORO50 in vol %, not PORO). No silently wrong numbers reach a simulator, so this is a non-working feature and a misleading capability claim, not a main-path crash.",
+    "reproduction": "Own mini pipeline (Uber build -> synthetic generator -> writer) logged in evidence/verify_O2/v5_m10_output.txt: default args exit=1 with the reported ValueError; dashboard-default include-columns exit=0 with class keywords only; P50 selection writes PORO50 15.68 (vol %) and PERM50. Read evidence/o2/e7_regenerate_uber.log (traceback at regenerate_synthetic_outputs.py:109, 86 s). Re-read write_petrel_standard_uber_grdecls.py:20-31,99-109,135-145."
+  },
+  {
+    "id": "METH-11",
+    "verdict": "PLAUSIBLE",
+    "final_severity": "medium",
+    "reason": "Static facts verified: defaults VerticalUpscalingFactor -1 and AverageMechanicalPropertyData true, both keywords present in the executable, median column thickness 178.2 m (max 289.9 m), and no effective-stress property directive in the generated config or among the executable's *Property keywords despite the UI text at :4653. Not verifiable without running DFM: that -1 amalgamates all layers (this rests on the dashboard's own label; the bundled reference config has no VerticalUpscalingFactor line) and how strongly the outcome depends on it.",
+    "reproduction": "Re-read streamlit_app.py:4616,4652-4653,1088-1199 and :936-960 (DFM property selectors are auto-mapped to the Tab 4 fields). UTF-16 string scan of DFMGenerator_GRDECL.exe (no execution) for the keywords and all '*Property' directives. Column thickness from evidence/verify_O2/v3_grid_stats.py. Narr and Suppe 1991, Bai and Pollard 2000, Welch et al. 2019 and 2020 resolved in OpenAlex."
+  },
+  {
+    "id": "METH-12",
+    "verdict": "CONFIRMED",
+    "final_severity": "medium",
+    "reason": "The code branches only on 'shale_porosity_stress' (:129); the carbonate and crystalline formula names share the generic critical-porosity branch, cohesion_mpa and tensile_strength_mpa are required (:107) but never written, carbonates.md:49 claims mineral-specific moduli that do not exist, and both GOLEM buttons are disabled scaffolds. One correction: the dashboard itself describes the crystalline option as 'a critical-porosity starting curve' (:4387), so crack physics is not promised in the UI; the over-claims sit in docs/workflows/carbonates.md and crystalline.md.",
+    "reproduction": "Re-read assign_geomechanical_properties.py:100-151, streamlit_app.py:3537-3542,3676-3686,3716-3724,4383-4404, docs/workflows/carbonates.md:41-49, docs/workflows/crystalline.md section 2. Demo PORO range read from the crystalline grid: 0.0112-0.075, giving (1-phi/0.4)^2 = 0.66-0.94. Nur et al. 1998, Mavko et al. 2009 and Walsh 1965 resolved in OpenAlex."
+  },
+  {
+    "id": "METH-13",
+    "verdict": "CONFIRMED",
+    "final_severity": "medium",
+    "reason": "Control and Uber join on two-decimal X/Y text and ignore ControlColumn; rewriting X/Y with one decimal empties both appends (Control prints nothing; Uber does print 'missing XY/facies series for N/N cells', so that half is not silent). The CellIndex path accepts a return built from a different same-size grid and still prints 'max match distance 0.000 m' although no coordinate is compared. No failure occurs with the real return format, so this sits at the lower end of medium.",
+    "reproduction": "Own repro evidence/verify_O2/v9_xy_key.py (evidence/verify_O2/v9_output.txt): 2-decimal return -> values; 1-decimal return -> all -77777 for Control and Uber; a return from a.grdecl (facies 1, XY 50,50) appended to b.grdecl (facies 2, XY 125,125) -> 4/4 cells populated. Real-return consistency (0 duplicate CellIndex) from evidence/verify_O2/v1_real_tmap.py."
+  },
+  {
+    "id": "METH-14",
+    "verdict": "CONFIRMED",
+    "final_severity": "medium",
+    "reason": "mapaxes_transform divides the axis vectors by a fixed 1000 instead of normalising them (:100-101). The repo's own demo generator writes 6000 m vectors, and the computed cell centres of both demo grids span 600-35,400 m for grids whose COORD spans 0-6,000 m (6x). Gassum is unaffected only because its vectors are exactly 1000 m. One wording slip in the evidence: the conftest cell is 100 m wide, not 10 m; the 0.1x scaling it shows is correct.",
+    "reproduction": "Re-read append_best_fit_tmap_to_grdecls.py:96-109 and create_demo_grdecl_projects.py:108. Computed grdecl_cell_centers for crystalline_pluton_demo.grdecl and carbonate_reef_demo.grdecl in the sandbox venv: local COORD x 0-6000, world centre X 600-35,400, first two centres 600 and 1,800 (200 m cells). Gassum MAPAXES read in evidence/verify_O2/v3_grid_stats.py: vectors (1000,0) and (0,-1000)."
+  },
+  {
+    "id": "METH-15",
+    "verdict": "DOWNGRADE",
+    "final_severity": "low",
+    "reason": "Quotes and the grep are accurate, but the docs claim a chain from FSM through diagenesis handoff and geomechanics to DFM generation, which the code delivers; they do not claim flow, transmissivity or play assessment. README.md:15-20 already states that the carbonate handoff is scaffolded and Fault Seal Analysis is a placeholder. The remaining over-claims are METH-10, METH-5/7 and METH-12, so this is a roll-up plus a capability-matrix suggestion.",
+    "reproduction": "Re-read docs/index.md:1-27 and README.md:1-20; repeated the repo-wide grep for transmissiv|doublet|productivity|heat-in-place over *.py and *.md (no hits); read streamlit_app.py:3693-3696."
+  },
+  {
+    "id": "METH-16",
+    "verdict": "CONFIRMED",
+    "final_severity": "low",
+    "reason": "The real reference return has 15 rows with negative effective stress (min -110.12 MPa, gradient min -0.056 MPa/m against a median of 0.0128) at two XY columns, with overpressure of only 0.15-0.18 MPa. No append step range-checks values, and assign_geomechanical_properties clamps only inside the stress factor (:141) while writing the raw value (:144).",
+    "reproduction": "Own script evidence/verify_O2/v1_real_tmap.py (evidence/verify_O2/v1_output.txt) lists the 15 rows (X 658357 / 659752, Y 6140813 / 6140579). Re-read append_best_fit_tmap_to_grdecls.py:273-303 and assign_geomechanical_properties.py:139-144."
+  }
+]

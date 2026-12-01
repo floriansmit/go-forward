@@ -1,0 +1,128 @@
+[
+ {
+  "id": "UI-1",
+  "verdict": "CONFIRMED",
+  "final_severity": "high",
+  "reason": "Line 126 is exactly as quoted and the unit is decided per cell. Own repro: the same tight rock gives DFNPOROSITY 0.001-0.0075 and E 57.8-59.7 GPa as a fraction, but DFNPOROSITY 0.11-0.75 and E 0.01-31 GPa (396 cells at the floor) as vol %, with rc 0 and no warning; an array straddling 1 vol % is converted inconsistently. The shipped real T>Map example has 283 of 60,485 rows with Intergranular porosity P10 strictly between 0 and 1 vol %, which is the default porosity pick, so this is plausible use. The silent-wrong criterion for critical is arguably met; I kept high because only the 0-1 vol % range is affected.",
+  "reproduction": "evidence/verify_S4/mk_inputs.py + ui1_repro.py (output ui1_repro.out); ui1_refdata.py (ui1_refdata.out) on reference_examples/tmap_example/gassum_base_tmap.txt; re-read scripts/assign_geomechanical_properties.py:112-146."
+ },
+ {
+  "id": "UI-2",
+  "verdict": "CONFIRMED",
+  "final_severity": "medium",
+  "reason": "Reproduced in-process: with a non-GRDECL file sorting first in a Crystalline project, selecting a valid file in GRDECL Inspect still leaves an uncaught ValueError whose traceback passes through line 3843 (tab1_prop, the CSS-hidden tab), and the FFM Geomech body is never rendered. The hidden selector cannot be changed by the user, so the project stays broken until the file is removed on disk. Line numbers and the mapping [4,5,6,1,2,3] match.",
+  "reproduction": "evidence/verify_S4/at_ui2.py (at_ui2.out, project data2/bad_crystalline) via streamlit.testing AppTest; viewed evidence/ui/mis5_FFM_Geom.png; re-read dashboard/streamlit_app.py:3576-3612, 3836-3860."
+ },
+ {
+  "id": "UI-3",
+  "verdict": "CONFIRMED",
+  "final_severity": "medium",
+  "reason": "Reproduced: selecting a truncated GRDECL (with a valid file sorting first) renders the two metrics and then nothing: no property selector, no viewer, no warning, error or exception. A PORO block one line short is silently dropped from the property list by the len(values)==cell_count filter. Caveat: if the truncated file is the only or first file, the hidden tab raises a traceback instead (UI-2 behaviour), so the blank panel is specific to the stated scenario.",
+  "reproduction": "evidence/verify_S4/mk_short.py + at_ui3.py (at_ui3.out, project data5/mixed_crystalline); at_ui2.out (trunc_crystalline case); re-read dashboard/streamlit_app.py:3410-3439."
+ },
+ {
+  "id": "UI-4",
+  "verdict": "DOWNGRADE",
+  "final_severity": "medium",
+  "reason": "Facts reproduced: the default append selects the first 12 of 30 columns (ending at IGV P10), so after a default append the Geomech porosity options are only the three intergranular columns and the default is INTERGRANULAR_POROSITY_P10; docs/workflows/siliciclastics.md:53 says total porosity (section 4, not 3). On the shipped real example this default gives E a median 2.4x higher than Total porosity P50. But it is not silent: the property name is shown in the selectbox and repeated in a caption, the output is correct for the displayed choice, and E_ref is a user calibration input. This is a poor default, not a wrong computation.",
+  "reproduction": "evidence/verify_S4/at_mvp2.py (at_mvp2.out), at_mvp3.py (at_mvp3.out: append and geomech write clicked with defaults in AppTest), ui4_effect.py (ui4_effect.out); re-read dashboard/streamlit_app.py:897-908, 3511-3520, 4203-4212."
+ },
+ {
+  "id": "UI-5",
+  "verdict": "DOWNGRADE",
+  "final_severity": "medium",
+  "reason": "Verified from the saved run: dfn_generator.log ends with two 'Error occurred while writing output file' messages, run_status.json says completed with returncode 0, the output folder is empty, and run_dfn_generator.py:46-56 derives status from the return code only. However no wrong result is produced and the failure is not hidden: the results tab warns that no GRDECL was found and points to the run log. The trigger was the 150-character sandbox root; a default install leaves roughly 40-60 characters of headroom, so it needs a long root (for example OneDrive) or project name. Misleading status and FAB hint, not wrong results or a default main-path crash.",
+  "reproduction": "Read evidence/ui_data/MVP_Gassum_mvp/DFN demo runs/r_261201_120745_c100_1/{run_status.json,dfn_generator.log,run_manifest.json}; viewed evidence/ui/dfmres_1.png; re-read scripts/run_dfn_generator.py and dashboard/streamlit_app.py:1294-1300, 1509, 4750-4776, 4862-4876. DFMGenerator not run (forbidden)."
+ },
+ {
+  "id": "UI-6",
+  "verdict": "CONFIRMED",
+  "final_severity": "low",
+  "reason": "The crop checkbox defaults to True (line 1337) with sliders (1,min(n,5)), (1,min(n,5)), (1,min(n,4)) for both demo and project grids; the demo grid is 6x6x5 = 180 cells and the saved manifest shows run_cells 100. 'Silently' is overstated: the ticked checkbox and a 'Cropped test cells' metric are displayed above the launch button. Low/improvement is right.",
+  "reproduction": "Re-read dashboard/streamlit_app.py:1333-1345, 4602-4603, 4733-4745; SPECGRID of reference_examples/michael_dfn_example/FaultedGridGeometryPropertyTest.GRDECL; run_manifest.json of the saved demo run."
+ },
+ {
+  "id": "UI-7",
+  "verdict": "CONFIRMED",
+  "final_severity": "low",
+  "reason": "At 121cc41 git tracks only the demo .GRDECL and .txt under reference_examples/michael_dfn_example; the _output folder referenced by DFN_DEMO_OUTPUT_DIR (line 68) is absent and not gitignored. The 'Michael's supplied demo output' radio therefore always shows the 'No supplied demo GRDECL output' message, while line 4567 promises it can be inspected. The results tab has no source option for it either.",
+  "reproduction": "git ls-tree -r 121cc41 -- reference_examples; git show 121cc41:.gitignore; re-read dashboard/streamlit_app.py:68, 4567, 4786-4793, 4838-4843."
+ },
+ {
+  "id": "UI-8",
+  "verdict": "CONFIRMED",
+  "final_severity": "high",
+  "reason": "Reproduced: union append of '_tmap_synthetic' returns writes *_with_union_tmap_properties.grdecl with zero occurrences of 'synth' in name or content, and the rendered dashboard shows no synthetic warning. Stronger than reported: the union append reads every pointset file in the 02_ folder, so with a real return (original filename, as the hand-off README.txt instructs) beside a synthetic one for the same facies, all 108 cells received the synthetic values, with rc 0 and no message. That is wrong results in plausible use, so high stands. The inferred-geocosm banner is at line 4183, not ~4156.",
+  "reproduction": "evidence/verify_S4/ui8_mix.py (ui8_mix.out); CLI build/generate/append of the union approach into verify_S4/data3 (grep -i -c synth = 0 for all 5 outputs); at_mvp2.out; re-read scripts/append_multi_realizations_union_tmap_to_grdecls.py:36-127, control:164, uber:174, best_fit:546-552."
+ },
+ {
+  "id": "UI-9",
+  "verdict": "CONFIRMED",
+  "final_severity": "medium",
+  "reason": "AppTest shows the Siliciclastics tabs as FSM->FDM, FDM Append & View and Fault Seal Analysis, plus three 'Internal FFM' tabs hidden by nth-child(n+4). docs/workflows/siliciclastics.md is titled 'FSM -> T>Map -> DFM', its mermaid chain ends in Geomechanics and DFM, and it embeds the geomechanics and DFM-run screenshots (lines 46, 79). README.md:146-153 also describes steps through FFM for 'Siliciclastic/MVP'. Misleading docs; medium is correct.",
+  "reproduction": "evidence/verify_S4/at_basic.py (at_basic.out); re-read dashboard/streamlit_app.py:3591-3618, docs/workflows/siliciclastics.md:1-80, README.md:18,146-155, dashboard/README.md:23."
+ },
+ {
+  "id": "UI-10",
+  "verdict": "CONFIRMED",
+  "final_severity": "medium",
+  "reason": "'generate_tmap' appears only at lines 87, 101 and 115 and is never consumed; the import expander is guarded by active_profile == 'Siliciclastics' (line 4116). AppTest on an MVP project with pointsets shows no import expander and no generate button, only 'No returned T>Map pointset is available'. Slight overstatement: Tab 1 shows a caption naming the returned-data folder and README documents regenerate_synthetic_outputs.py, so it is a UI gap with a CLI workaround, not a total dead end.",
+  "reproduction": "evidence/verify_S4/at_mvp1.py (at_mvp1.out); grep generate_tmap dashboard/streamlit_app.py; re-read lines 4086-4190 and README.md:146-181."
+ },
+ {
+  "id": "UI-11",
+  "verdict": "CONFIRMED",
+  "final_severity": "medium",
+  "reason": "Outcome reproduced without a server: abandoning the stdout loop of the union append after 'PROGRESS 1/5' (what a Streamlit rerun does) left 1 of 5 outputs and the child exited with code 120, with nothing to report it. The stated mechanism is inaccurate: this path uses Popen with a pipe, not blocking subprocess.run; the child is not killed but dies on its next flushed print once the pipe is closed. The blocking subprocess.run path (Best-fit, geomech) is not interruptible this way. A truncated file mid-write remains speculation.",
+  "reproduction": "evidence/verify_S4/ui11_pipe.py (ui11_pipe.out); re-read dashboard/streamlit_app.py:2836-2884, 4214-4216 and scripts/append_multi_realizations_union_tmap_to_grdecls.py:104-127."
+ },
+ {
+  "id": "UI-12",
+  "verdict": "CONFIRMED",
+  "final_severity": "medium",
+  "reason": "Reproduced: a Crystalline project without facies_config.json renders 'Rock type 1 — FA1a Offshore' (3 occurrences in the element tree) while the definitions editor defaults to 'Facies 1..4'. read_facies_names returns DEFAULT_FACIES_NAMES when the file is missing, and the geomechanics table takes its name column from the same function. Labels are wrong until the user saves definitions; codes and calculations are unaffected.",
+  "reproduction": "evidence/verify_S4/at_ui2.py (at_ui2.out, project data2/nofc_crystalline); re-read dashboard/streamlit_app.py:176-240, 2776, 4487-4504."
+ },
+ {
+  "id": "UI-13",
+  "verdict": "CONFIRMED",
+  "final_severity": "medium",
+  "reason": "Executed the real remove_project(remove_input=False), extracted from the source, against a private project: the returned-file folder (02_), the saved geomechanics_config.json (04_) and a DFM run (05_) were all deleted; only original_grdecl survived. The dialog defaults to this scope, describes it only as 'generated workflow folders', lists nothing and has no typed confirmation. Imported returns are copies, so external originals may survive; calibration and DFM outputs do not.",
+  "reproduction": "evidence/verify_S4/ui13_remove.py (ui13_remove.out); at_ui13_14.py for the dialog contents (AppTest cannot fire the in-dialog button, so the delete itself was run via the extracted function); re-read dashboard/streamlit_app.py:1669-1752."
+ },
+ {
+  "id": "UI-14",
+  "verdict": "CONFIRMED",
+  "final_severity": "low",
+  "reason": "Reproduced: a 300-character name raises an uncaught OSError [WinError 123] from the create_project callback; spaces and '../escape' are rejected with the intended message. 'CON' and 'nul' are accepted but become CON_crystalline and nul_crystalline, which are ordinary Windows names, so the reserved-name half of the title is harmless.",
+  "reproduction": "evidence/verify_S4/at_ui13_14.py (at_ui13_14.out, data root data4); re-read dashboard/streamlit_app.py:1562-1563, 1633-1643."
+ },
+ {
+  "id": "UI-15",
+  "verdict": "CONFIRMED",
+  "final_severity": "low",
+  "reason": "Reproduced the misleading caption: for the synthetic return the UI states 'Matched to source 3D pointset `gassum_base_3d_pointset` from T>Map provenance `T>Map 3D point set with attributes`', although that header line matches nothing and the match came from the filename fallback. The single-pointset fallback at lines 2138-2139 returns the only candidate even when row counts differ. The consequences of a mismatched real return were tested by neither the finder nor me.",
+  "reproduction": "evidence/verify_S4/at_mvp2.py (at_mvp2.out); re-read dashboard/streamlit_app.py:2079-2140, 4194-4202."
+ },
+ {
+  "id": "UI-16",
+  "verdict": "CONFIRMED",
+  "final_severity": "low",
+  "reason": "After the geomech write the only success message left is the unrelated pointset banner, because st.rerun() follows the st.success (line 2321; same pattern at 3987). The tab-number hints are wrong more widely than stated: MVP shows five tabs, so 'Create them in Tab 4 first' is displayed inside the fourth tab and 'Open Tab 6' has no target; the hints appear in all four profiles. The Crystalline write button reads 'for 1 selected realization(s)'.",
+  "reproduction": "evidence/verify_S4/at_mvp3.py (at_mvp3.out), at_basic.out, at_ui3.out (button label); grep 'Tab [0-9]' dashboard/streamlit_app.py (lines 4095, 4572, 4793, 4831, 4855, 4873, 4876)."
+ },
+ {
+  "id": "UI-17",
+  "verdict": "PLAUSIBLE",
+  "final_severity": "low",
+  "reason": "Code facts verified: three tkinter choosers run inside button callbacks in the server process, wrapped in try/except that stores an error string, and the only st.file_uploader is for a colour palette (line 364). The behaviour was exercised by neither the finder nor me (a native dialog cannot be driven in-process), and the app is documented as local, so this is a design limitation; copying files into the project folder is the documented alternative.",
+  "reproduction": "grep 'tkinter|file_uploader|askopen' dashboard/streamlit_app.py; re-read lines 1805-1843, 1981-1994. Not executed."
+ },
+ {
+  "id": "UI-18",
+  "verdict": "CONFIRMED",
+  "final_severity": "low",
+  "reason": "Both Carbonates buttons are disabled with 'Scaffold only' present only in the help text (lines 3685, 3722); the Fault Seal tab is an st.info placeholder. Slight overstatement: visible text does signal the status ('planned GOLEM handoff', 'once its result schema is defined'). The overflow chevron in the Carbonates tab bar is visible in the saved screenshot. A positive check with a polish-level improvement.",
+  "reproduction": "Re-read dashboard/streamlit_app.py:3643-3726; at_basic.out (Carbonates tab list and info texts); viewed evidence/ui/carb_dfm.png."
+ }
+]

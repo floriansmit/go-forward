@@ -1,0 +1,149 @@
+[
+  {
+    "id": "DOC-1",
+    "verdict": "CONFIRMED",
+    "final_severity": "high",
+    "reason": "Reproduced independently on a miniature grid: generate_synthetic_tmap_data.py never emits total_porosity_mean/_stdev or permeability_mean/_stdev (RESERVOIR_QUALITY_COLUMNS, lines 73-109; the reference T>Map header has none either), so write_petrel_standard_uber_grdecls.py:109 raises for both --property-profile values and the launcher (regenerate_synthetic_outputs.py:109, check=True) exits 1. Caveat for the lead: the crash is at the very last sub-step, after Best-fit/Union/Control and Uber 01-03 outputs are written, so the impact is a traceback plus a missing 04_petrel_standard folder, not lost data; high is borderline with medium.",
+    "reproduction": "evidence/verify_S5/uber/ (mini grid: build uber pointsets -> generate_synthetic with reservoir_quality and all -> write_petrel_standard_uber_grdecls.py => ValueError missing total_porosity_mean, total_porosity_stdev, permeability_mean, permeability_stdev, exit 1). Re-read regenerate_synthetic_outputs.py:99-109, scripts/write_petrel_standard_uber_grdecls.py:20-31,104-109, scripts/generate_synthetic_tmap_data.py:73-109; S5 log evidence/s5/regen_uber_default.log."
+  },
+  {
+    "id": "DOC-2",
+    "verdict": "CONFIRMED",
+    "final_severity": "medium",
+    "reason": "build_workflow_tabs (dashboard/streamlit_app.py:3592-3595, 3612-3617) hides tabs 4-6 for Siliciclastics, leaving FSM->FDM, FDM Append & View and the Fault Seal placeholder; WORKFLOW_PROFILES (37-58) has four profiles. docs/getting_started/profiles.md:17-23 and docs/index.md:29-32 document three with 'Siliciclastics (MVP)', and docs/workflows/siliciclastics.md sections 3-4 present geomechanics/DFM as Siliciclastics. Line correction: the README handoff step 6 is README.md:146-153 (README.md:14-20 itself lists four profiles correctly), not 84-90.",
+    "reproduction": "Re-read dashboard/streamlit_app.py:37-58, 3576-3623; docs/getting_started/profiles.md; docs/workflows/siliciclastics.md; docs/index.md; README.md:14-20,146-153; dashboard/README.md:20-25. Not exercised in a live UI."
+  },
+  {
+    "id": "DOC-3",
+    "verdict": "DOWNGRADE",
+    "final_severity": "low",
+    "reason": "The example value \"Siliciclastics (MVP)\" (profiles.md:34) is indeed not a WORKFLOW_PROFILES key and shipped configs use \"MVP\". But project_workflow_profile (streamlit_app.py:1579-1589) takes the folder suffix first, the dashboard always creates suffixed folders, and the doc's own example folder ends in _mvp; an unknown value only matters for a hand-made suffix-less folder and then falls back to MVP, which is what the example implies. Wrong example, negligible behavioural impact.",
+    "reproduction": "Re-read docs/getting_started/profiles.md:29-37, dashboard/streamlit_app.py:1570-1589, data/*/project_config.json."
+  },
+  {
+    "id": "DOC-4",
+    "verdict": "CONFIRMED",
+    "final_severity": "low",
+    "reason": "Viewed both images: siliciclastics_tab1_prepare.png shows project MVP_Gassum_mvp, the MVP five-tab bar and legacy paths input\\MVP_Gassum_mvp\\source_grdecls and outputs\\...; dashboard_tab2_geomechanics.png is the Crystalline profile with the same legacy paths, yet is used in siliciclastics.md:46. A reference scan over all .md/.yml/.py files finds 7 of 12 PNGs unreferenced (about 1.8 MB).",
+    "reproduction": "Read docs/assets/images/siliciclastics_tab1_prepare.png and dashboard_tab2_geomechanics.png; shell loop grepping each PNG basename across the tree."
+  },
+  {
+    "id": "DOC-5",
+    "verdict": "CONFIRMED",
+    "final_severity": "medium",
+    "reason": "Re-ran the strict build with the sandbox venv: one WARNING for legal/third_party.md -> '../../THIRD_PARTY_NOTICES.md' aborts strict mode (exit 1), and '../../LICENSE' is reported as left as is. Matches the Phase 0 baseline. README.md:135 and quickstart.md:74 document the failing command; no CI job builds the docs.",
+    "reproduction": "python -m mkdocs build --strict -d evidence/verify_S5/site => 'Aborted with 1 warnings in strict mode!', exit 1. Re-read docs/legal/third_party.md:19,22."
+  },
+  {
+    "id": "DOC-6",
+    "verdict": "CONFIRMED",
+    "final_severity": "medium",
+    "reason": "No ':::' directive exists in any docs page while mkdocstrings is configured; scripts_reference.md describes 11 of 18 scripts with one command example and no flag tables, although index.md calls it a 'Command-line options' reference. My AST count: 12 of 129 public functions/classes in scripts/ have docstrings and 10 of 18 modules lack a module docstring (finder said 11, and about 123). Corrections: the mkdocstrings block is mkdocs.yml:34-42, not 30-37; the seventh missing script is grdecl_utils.py (regenerate_synthetic_outputs.py is not under scripts/).",
+    "reproduction": "grep '^:::' docs (no text hits); inline AST docstring count over scripts/*.py; re-read docs/api/scripts_reference.md and mkdocs.yml."
+  },
+  {
+    "id": "DOC-7",
+    "verdict": "CONFIRMED",
+    "final_severity": "medium",
+    "reason": "scripts_reference.md:49 says friction and fracture energy are calculated from porosity, cement and stress; in code only Young's modulus uses them, and nu, friction and Gc are per-class constants (assign_geomechanical_properties.py:142-149). cohesion_mpa and tensile_strength_mpa are required keys (line 107) but never written; K_Ic and fluid pressure do not exist anywhere. One sub-claim is overstated: a stress gradient does exist as fallback_effective_stress_gradient_mpa_per_m (line 121, dashboard 2252), though only for the depth fallback.",
+    "reproduction": "evidence/verify_S5/geomech/repro_poro.py output lists exactly DFNPOROSITY, DFNEFFECTIVESTRESS, YOUNGSMODULUS_PA, POISSONSRATIO, FRICTIONCOEFFICIENT, FRACTUREENERGY_J_M2, GEOMECHSOURCE, DIPAZIMUTH. grep for cohesion, K_Ic, fluid pressure and stress_gradient in dashboard and scripts."
+  },
+  {
+    "id": "DOC-8",
+    "verdict": "CONFIRMED",
+    "final_severity": "medium",
+    "reason": "Verified: the documented critical-porosity equation omits the minimum_young_gpa floor and the max(0, sigma') clip (lines 141-142); the shale equation omits the stress multiplier applied to every formula (139-141); only two branches exist (129), so carbonate_chalk_critical_porosity and crystalline_compact_framework run the sandstone branch; phi>1 is silently read as percent (126); 'Nur et al., Mavko et al.' has no reference (the paper exists: Nur et al. 1998, DOI 10.1190/1.1437977, but its model is linear in 1-phi/phi_c with no cement or stress multipliers). Two sub-claims should be struck: 'stiffening with porosity reduction' is consistent with E=E_ref*exp(-m*phi), and the in-app help (streamlit_app.py:4386, 4405) does state that the carbonate and crystalline options are critical-porosity curves.",
+    "reproduction": "Re-read scripts/assign_geomechanical_properties.py:105-151, docs/workflows/siliciclastics.md:42-67, dashboard/streamlit_app.py:3537-3542, 4380-4410, 4461-4466; OpenAlex resolve_references for Nur et al. 1998 (W2043059017)."
+  },
+  {
+    "id": "DOC-9",
+    "verdict": "CONFIRMED",
+    "final_severity": "high",
+    "reason": "Reproduced: PORO_PCT = 0.5 0.9 5.0 20.0 (vol %) gives DFNPOROSITY 0.5 0.9 0.05 0.2 and YOUNGSMODULUS_PA 1e7 1e7 4.59375e10 1.5e10, exit 0, no warning. The per-cell test at line 126 (and the same test for cement at 127, where sub-1 vol% cement is common and is read as a 50-90% fraction) is applied to T>Map columns that the reference header labels 'vol %', so it is reachable on the MVP path, not only for crystalline rock. Silent and wrong; borders on critical.",
+    "reproduction": "evidence/verify_S5/geomech/repro_poro.py (run with the sandbox python; output in evidence/verify_S5/geomech/out/). Re-read assign_geomechanical_properties.py:73-74,126-127; reference_examples/tmap_example/gassum_base_tmap.txt header; dashboard/streamlit_app.py:2201-2210, 3511-3521."
+  },
+  {
+    "id": "DOC-10",
+    "verdict": "CONFIRMED",
+    "final_severity": "medium",
+    "reason": "WORKFLOW.md:190 says FFM Geomech preparation writes DIPAZIMUTH in radians; the script writes degrees (help at line 77, GRDECL comment at 172, my repro output), and radians appear only in the run handoff via crop_grdecl.py:195-196 (dashboard 4760). Note for the lead: the dashboard is itself contradictory, since the caption at streamlit_app.py:4453 argues that DFM Generator GRDECL values are degrees while 1109-1111 and 4760 convert to radians, so which unit the executable expects is unresolved here.",
+    "reproduction": "grep -i 'dipazimuth|radian' over dashboard, scripts and docs; evidence/verify_S5/geomech/out/mini_with_geomechanical_properties.grdecl comment line."
+  },
+  {
+    "id": "DOC-11",
+    "verdict": "CONFIRMED",
+    "final_severity": "low",
+    "reason": "Repro output keywords are DFNEFFECTIVESTRESS (the _MPa suffix is stripped by normalized_property_key, append_best_fit_tmap_to_grdecls.py:231-237), YOUNGSMODULUS_PA and FRACTUREENERGY_J_M2, while dashboard/README.md:39 and crystalline.md:41 use DFNEffectiveStress_MPa, YoungsModulus_Pa and FractureEnergy_J_m2.",
+    "reproduction": "evidence/verify_S5/geomech/repro_poro.py output; re-read scripts/append_best_fit_tmap_to_grdecls.py:231-249."
+  },
+  {
+    "id": "DOC-12",
+    "verdict": "CONFIRMED",
+    "final_severity": "medium",
+    "reason": "The config keys appear only in assign_geomechanical_properties.py, streamlit_app.py and tests/conftest.py; no .md shows a command for the script and no sample config ships. Reproduced the silent failure: removing cohesion_mpa (a key the script never uses in any calculation) makes every output property -77777 with exit 0 and no message (line 123).",
+    "reproduction": "grep -rl young_reference_gpa; grep assign_geomechanical in *.md (only scripts_reference.md:48); evidence/verify_S5/geomech/repro_poro.py second run (cfg_missing.json, out_missing/)."
+  },
+  {
+    "id": "DOC-13",
+    "verdict": "DOWNGRADE",
+    "final_severity": "low",
+    "reason": "The facts reproduce (EOFError without stdin; --non-interactive writes 'Facies N' names and an absolute source_grdecl_directory; union/control/uber builders default --facies-config to the Gassum dashboard/facies_config.json), but the impact is small: the prompts work in a terminal and --non-interactive is in --help; source_grdecl_directory is never read by any code and the dashboard writes absolute paths too (1788, 2814); the builder default only affects labels in file names and every documented command passes --facies-config; FACIES_CONFIG.md:21 is accurate about the dashboard. Line correction: the command is WORKFLOW.md:55-61, not 36-43.",
+    "reproduction": "Ran scripts/initialize_facies_config.py with </dev/null and with --non-interactive, --config pointed at evidence/verify_S5/facies/ (nonint.json). grep source_grdecl_directory in *.py; re-read scripts/facies_config.py and the build_multi_realizations_*.py argparse defaults."
+  },
+  {
+    "id": "DOC-14",
+    "verdict": "CONFIRMED",
+    "final_severity": "medium",
+    "reason": "WORKFLOW.md:122 and 143 use 03_augmented_grdecls_from_union_interpolation and _from_uber_interpolation with 'Multi-realization Union approach'; the launcher (regenerate_synthetic_outputs.py:81-84,104) and dashboard (streamlit_app.py:121,123) use _from_union_lookup and _from_uber_lookup with lowercase 'union'. WORKFLOW.md:192 says 05_DFM_generator_runs; code uses 05_DFN_generator_runs (113), 06_DFN_generator_runs for Uber (127), 05_DFM_ for Carbonates (85) and 02_DFM_ for Crystalline (99). No .md mentions the *_prepared_* folders. CLI output written per the guide lands where the dashboard does not look.",
+    "reproduction": "grep for folder names across *.md; re-read dashboard/streamlit_app.py:71-128, regenerate_synthetic_outputs.py:69-109, WORKFLOW.md:105-192."
+  },
+  {
+    "id": "DOC-15",
+    "verdict": "CONFIRMED",
+    "final_severity": "low",
+    "reason": "pyproject.toml puts pytest/ruff/mkdocs in optional extras (14-26) and playwright in the default dev dependency group (33-36, unused anywhere in the repo), so plain 'uv sync' (WORKFLOW.md:33, dashboard/README.md:10) installs playwright but not pytest; testing.md:12,18 uses bare 'uv run pytest' without mentioning --all-extras; requirements-dashboard.txt bounds are far below pyproject. The 'Access is denied' entry-point failure is environmental (the Phase 0 baseline says the same) and is not a repo defect. Line correction: WORKFLOW.md:33, not 24.",
+    "reproduction": "Re-read pyproject.toml, requirements-dashboard.txt, docs/developer/testing.md, quickstart.md, WORKFLOW.md:28-37; grep playwright; evidence/baseline.md rows 3-5. Did not rebuild a fresh venv."
+  },
+  {
+    "id": "DOC-16",
+    "verdict": "CONFIRMED",
+    "final_severity": "medium",
+    "reason": "testing.md has 8 file:///c:/git/go-forward/... links (lines 29-35, 42). test_critical_porosity_stiffness_scaling and test_shale_compaction_trend (tests/test_geomechanics.py:28-60) recompute formulas inline; the module imports only valid() and the azimuth helper, which is tested on a flat grid only. assign_geomechanical_properties.py is 29% covered with main() lines 69-175 unexecuted. test_desktop_launcher.py is absent from the table, and the only workflow runs on v* tags or manual dispatch.",
+    "reproduction": "Re-read tests/test_geomechanics.py, docs/developer/testing.md, .github/workflows/windows-portable.yml:3-6,21; evidence/h2/03_pytest_cov_scripts.log line 11."
+  },
+  {
+    "id": "DOC-17",
+    "verdict": "CONFIRMED",
+    "final_severity": "low",
+    "reason": "No CONTRIBUTING or CHANGELOG, no ruff configuration, pyproject description is the placeholder 'Add your description here' (pyproject.toml:4, not :3) and version 0.1.0 is not tied to the release tag. Strike one sub-claim: docs/developer/windows-portable.md:20-22 does say that only Git-tracked files are packaged and new resources must be tracked, and its Release section (37-43) documents the tag-driven release, so the release process is partly documented.",
+    "reproduction": "ls -a repo root; re-read pyproject.toml, packaging/go_forward.spec:20-27, docs/developer/windows-portable.md, packaging/desktop_launcher.py:29."
+  },
+  {
+    "id": "DOC-18",
+    "verdict": "CONFIRMED",
+    "final_severity": "medium",
+    "reason": "Reproduced in a scratch repo with the shipped .gitignore: data/NewProj/original_grdecl/model.grdecl and facies_config.json are ignored by line 21 (data/*/*) because the negations at 23-24 name 0_original_grdecl; only project_config.json and a 0_original_grdecl folder survive. The four demo inputs are tracked at 121cc41, presumably because they were added before the rule or forced. README.md:54 (not :61) says original_grdecl is versioned, and go_forward.spec:21 packages git ls-files only.",
+    "reproduction": "evidence/verify_S5/gitignore/repo: git check-ignore -v and git status --short -uall; git show 121cc41:data/MVP_Gassum_mvp/ to confirm the tracked demo inputs."
+  },
+  {
+    "id": "DOC-19",
+    "verdict": "CONFIRMED",
+    "final_severity": "medium",
+    "reason": "mkdocs.yml:61 loads https://polyfill.io/v3/polyfill.min.js on every page (present in S5's non-strict build index.html). The 2024 compromise is real: the domain changed hands in February 2024 and Sansec reported malware injection on 25 June 2024 affecting 100k+ sites. MathJax from jsdelivr is unpinned and has no SRI. Scope caveat: no workflow publishes the docs, so exposure is to people running mkdocs serve/build locally rather than to a public site.",
+    "reproduction": "Re-read mkdocs.yml:60-62; grep -c polyfill.io evidence/s5/site_nostrict/index.html = 1; web search (Sansec, BleepingComputer, The Register, June 2024)."
+  },
+  {
+    "id": "DOC-20",
+    "verdict": "CONFIRMED",
+    "final_severity": "low",
+    "reason": "profiles.md:41 and carbonates.md:41-43 describe mesh preparation and the GOLEM/PHREEQC handoff as available, while the controls are 'Scaffold only' (streamlit_app.py:3685, 3722) and only README.md:19 and WORKFLOW.md:170 say scaffolded. The moduli are uncited (carbonates.md:49, not 41-47); they are plausible but a little low against textbook mineral values (calcite K=76.8, G=32 GPa gives E of about 84 GPa; dolomite K=94.9, G=45 GPa gives about 117 GPa; my arithmetic from remembered values, not checked against a source here).",
+    "reproduction": "Re-read docs/workflows/carbonates.md, docs/getting_started/profiles.md:39-42; grep -i scaffold over dashboard and docs; E = 9KG/(3K+G) by hand."
+  },
+  {
+    "id": "DOC-21",
+    "verdict": "CONFIRMED",
+    "final_severity": "low",
+    "reason": "crystalline.md:30 says 'In Tab 4 of the dashboard'; for Crystalline the visible tabs are GRDECL Inspect, FFM Geomech preparation, FFM Run DFM and FFM View results (streamlit_app.py:3600-3603), so geomechanics is the second tab, as dashboard_tab2_geomechanics.png shows.",
+    "reproduction": "Re-read docs/workflows/crystalline.md:28-35 and dashboard/streamlit_app.py:3600-3603; viewed docs/assets/images/dashboard_tab2_geomechanics.png."
+  }
+]

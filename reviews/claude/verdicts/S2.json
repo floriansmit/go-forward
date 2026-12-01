@@ -1,0 +1,156 @@
+[
+  {
+    "id": "CODE-1",
+    "verdict": "CONFIRMED",
+    "final_severity": "high",
+    "reason": "Reproduced: builder given b,c numbers them Realization 1,2; the Union appender enumerates sorted(all files in --grdecl-dir), so a_base (never built) gets realization-1 values, b gets c's values, c gets only -77777, exit code 0. The dashboard passes --grdecl only to the builder (streamlit_app.py:3953-3954) and only --grdecl-dir to appenders (:2886-2900). Caveat: the cited uber:163 and write_petrel:113 enumerate is progress-only (no realization lookup); the real mis-mapping is Union plus the Control legacy fallback.",
+    "reproduction": "evidence/verify_S2/code1/run.py (own re-run with 3 mini grids); read build_multi_realizations_grdecls_to_union_pointsets.py:66-83, append_multi_realizations_union_tmap_to_grdecls.py:104-124, control :159-180, uber :162-188."
+  },
+  {
+    "id": "CODE-2",
+    "verdict": "DOWNGRADE",
+    "final_severity": "medium",
+    "reason": "Defect is real: uber/control interpolate() and best-fit :516-520 float() sentinels (0.20|-77777 -> -38888.4, -999|0.20 -> -799.16). But the trigger needs a sentinel and a valid value in the same (facies, XY) series; in the repo's only real T>Map return -77777 is column-wide per facies run and 0 of 7523 series have a mixed bracket (both-sentinel brackets stay -77777). Latent robustness gap rather than demonstrated wrong results in plausible use.",
+    "reproduction": "evidence/verify_S2/code2/check.py (calls both interpolate functions; scans reference_examples/tmap_example/gassum_base_tmap.txt for mixed sentinel/valid brackets per facies/XY series)."
+  },
+  {
+    "id": "CODE-3",
+    "verdict": "CONFIRMED",
+    "final_severity": "high",
+    "reason": "Line 126-127 is per-cell (phi_raw > 1). Reproduced on the shipped real return with dashboard defaults (first 12 returned columns appended, first 'poro' option = INTERGRANULAR_POROSITY_P10): 283 cells in (0,1] vol % are treated as fractions, 192 cells get DFNPorosity > 0.4 and Young's modulus clamped to 1e7 Pa, no warning. Total-porosity columns in that return have no sub-1 % values, so impact depends on the selected property; borderline critical.",
+    "reproduction": "evidence/verify_S2/code3/run.py (synthetic 2x2x2), evidence/verify_S2/code3/check.py (sub-1 % counts per vol % column), evidence/verify_S2/code3/real.py (real return -> append -> geomechanics)."
+  },
+  {
+    "id": "SEC-1",
+    "verdict": "DOWNGRADE",
+    "final_severity": "medium",
+    "reason": "Static facts verified: run_dashboard.py passes no --server.address, there is no .streamlit/config.toml, Streamlit 1.62 DEFAULT_SERVER_ADDRESS is 0.0.0.0 (binds '::' dual-stack), and the UI exposes a free-text exe path -> Popen, folder import and project delete. Not exercised at runtime; exploitation needs network adjacency plus an inbound firewall allowance (Windows blocks or prompts by default), and it is the stock Streamlit default on the dev launcher only (the packaged launcher binds 127.0.0.1). A hardening gap worth the one-line fix, not a demonstrated high.",
+    "reproduction": "Read run_dashboard.py:22-32, .venv/Lib/site-packages/streamlit/web/server/starlette/starlette_server_config.py:60 and starlette_server.py:80-97, streamlit/config.py:987-998, packaging/desktop_launcher.py:57, streamlit_app.py:4583,4777,1633-1700,1752-1790. No server started (forbidden)."
+  },
+  {
+    "id": "SEC-2",
+    "verdict": "DOWNGRADE",
+    "final_severity": "low",
+    "reason": "Quotes are real (text_input -> Path, gate is .exists() which is also true for directories, list-form Popen, SHA-256 only in THIRD_PARTY_NOTICES.md:11). But choosing the executable is the intended feature of a single-user local tool and it runs with the user's own rights, so there is no privilege boundary unless the SEC-1 exposure applies; is_file()/hash checks are polish. Cited run_dfn_generator.py lines are off (argument at :20, Popen at :32-39).",
+    "reproduction": "Read streamlit_app.py:4583-4586,4719,4777 and scripts/run_dfn_generator.py:18-39; grep for sha256/hashlib in dashboard, scripts and packaging (no runtime check exists)."
+  },
+  {
+    "id": "CODE-4",
+    "verdict": "CONFIRMED",
+    "final_severity": "medium",
+    "reason": "Verified statically: run_dfn_generator writes 'running' (:28) then calls Popen with no try/except (:32), so a missing or blocked exe leaves 'running'; stop_dfn_run taskkills the stored launcher_pid with /T /F without an identity check; write_status is a non-atomic read-modify-write per log line, and the dashboard rewrites the same file after launch (:4778-4780), racing the runner. The 'unknown makes a live run deletable' sub-claim is weak (needs the transient state at checkbox render, button render and delete).",
+    "reproduction": "Read scripts/run_dfn_generator.py:12-56 and streamlit_app.py:1201-1252,1359-1375,4777-4780,4805-4825. Runner not executed (forbidden)."
+  },
+  {
+    "id": "CODE-5",
+    "verdict": "CONFIRMED",
+    "final_severity": "medium",
+    "reason": "All 12 @st.cache_data functions take only path/parameter arguments, no mtime or size; the only .clear() calls are augmented_grdecl_dataframe at :2307 and :4523, and the append buttons (:4216-4218, :4245) clear nothing although outputs are rewritten under fixed names. Reproduced stale pointset_dataframe and stale grdecl_coverage_counts after overwriting the file.",
+    "reproduction": "evidence/verify_S2/code5/stale.py (AST-extracts the real cached functions; overwrite -> STALE for both)."
+  },
+  {
+    "id": "PERF-1",
+    "verdict": "CONFIRMED",
+    "final_severity": "medium",
+    "reason": "grdecl_property_keywords (:3425-3439) is uncached and calls tokenize_grdecl once per candidate keyword; it is called from tab bodies (:4376, :4590) and selectors (:3412) on every rerun. Measured 0.25 s on the demo grid and 2.37 s on the same grid with 12 appended properties (single scan 0.16 s).",
+    "reproduction": "evidence/verify_S2/perf1/time_kw.py (copy of the cited timing script, re-run)."
+  },
+  {
+    "id": "PERF-2",
+    "verdict": "CONFIRMED",
+    "final_severity": "medium",
+    "reason": "Spot-checked: grdecl_cell_centers 100k cells 0.7 s / 115 MB, 1M cells 6.6 s / 965 MB peak RSS (matches the claim, linear). The O(nz^2) claim holds: append_column_interpolated_properties rebuilds the column series per cell (:400-411); the same 40k cells cost 27 us/cell at nz=25 versus 221 us/cell at nz=400. The 4M-cell figures were not re-run.",
+    "reproduction": "evidence/verify_S2/perf2/bench.py on evidence/s2/g100k.grdecl and g1m.grdecl; evidence/verify_S2/perf2/interp.py (40x40x25 vs 10x10x400)."
+  },
+  {
+    "id": "CODE-6",
+    "verdict": "CONFIRMED",
+    "final_severity": "medium",
+    "reason": "Reproduced: Uber append with one 'N/A' token exits 1 with ValueError but leaves m_with_uber_tmap_properties.grdecl (4155 bytes) under the final name, with the PERM50 block unterminated and containing the raw 'N/A' token (exact-z hits return the string unparsed). All writers open the final path directly and files_in lists any *.grdecl. Mitigation: run_commands shows 'Command failed', so the failure itself is not silent.",
+    "reproduction": "evidence/verify_S2/code6/run.py (re-run of the cited repro into my folder); read uber :174-186, union :113-124, control :166-181, geomech :165-174."
+  },
+  {
+    "id": "CODE-7",
+    "verdict": "CONFIRMED",
+    "final_severity": "medium",
+    "reason": "grep finds the '*' repeat expander in 12 places in scripts/ plus streamlit_app.py:2929; is_pointset_file, tmap_pointset_files, selected_property_indices, IDENTITY_COLUMNS and NO_VALUE are duplicated in the three multi-realization appenders (NO_VALUE is a float in geomech); grdecl_utils.py only re-exports from append_best_fit_tmap_to_grdecls.py. The drift examples (z1==z0 guard only in control, sentinel filter only in one path, dead loop at :483-486) are real.",
+    "reproduction": "grep over scripts/*.py and dashboard/streamlit_app.py; read scripts/grdecl_utils.py:1-25, append_best_fit :483-499, control :139-140 vs uber :141-146; baseline.md coverage table (control and union appenders 0 %)."
+  },
+  {
+    "id": "CODE-8",
+    "verdict": "CONFIRMED",
+    "final_severity": "medium",
+    "reason": "AST check matches: 4876 lines, 130 top-level functions (3327 lines, longest visualization_panel 205), module-level with-blocks of 65/256/242/211/290 lines (sidebar plus tabs 1, 2, 4, 5), importlib.reload at :143-144 on every rerun, silent broad excepts at :231, :495, :1422, :3435, and globals().get('active_profile') at :239 and :286. A maintainability and testability improvement, correctly typed.",
+    "reproduction": "Inline AST script over dashboard/streamlit_app.py (function count, with-block spans, broad except handlers); read :130-147."
+  },
+  {
+    "id": "CODE-9",
+    "verdict": "DOWNGRADE",
+    "final_severity": "low",
+    "reason": "Numbers reproduce (gassum_base: 160,039 pairs within 0.05 m, 27,343 of 74,240 cells = 36.8 %) and assign_points_to_cells really mis-assigns (495 cells for an in-order full export, 23,842 if rows are shuffled). But the matcher is unreachable from the dashboard: returns with CellIndex are mapped exactly and returns without it are routed to --vertical-interpolate (streamlit_app.py:4238-4241). Only a CLI run on legacy point sets or the unreferenced prepare_geocosm script reaches it, and WORKFLOW.md:77 already names CellIndex as the way to avoid coordinate ambiguity.",
+    "reproduction": "evidence/verify_S2/code9/match.py (cKDTree count plus the real assign_points_to_cells on gassum_base in three export orders); grep for callers of assign_points_to_cells and prepare_geocosm."
+  },
+  {
+    "id": "CODE-10",
+    "verdict": "CONFIRMED",
+    "final_severity": "low",
+    "reason": "tokenize_grdecl (:67) and crop_grdecl.parse (:30) open with strict encoding='utf-8'; a GRDECL with a cp1252 byte in a comment raises UnicodeDecodeError in both, while the point-set readers use errors='replace' or 'ignore'. The line cited as :66 is :67.",
+    "reproduction": "evidence/verify_S2/code10/enc.py (cp1252 comment -> UnicodeDecodeError in tokenize_grdecl and crop_grdecl.parse)."
+  },
+  {
+    "id": "CODE-11",
+    "verdict": "CONFIRMED",
+    "final_severity": "low",
+    "reason": "crop_grdecl.parse starts a block only when the whole stripped line fullmatches KEYWORD (:36), so 'SPECGRID 2 2 2 1 F /' and 'ACTNUM 8*1 /' are dropped (keys = ['COORD']) while tokenize_grdecl reads both; main() then hits blocks['SPECGRID'] (KeyError). A dropped one-line property would be lost silently.",
+    "reproduction": "evidence/verify_S2/code10/enc.py (second part: crop.parse keys vs tokenize_grdecl on the same file); read scripts/crop_grdecl.py:27-41,110-111."
+  },
+  {
+    "id": "CODE-12",
+    "verdict": "PLAUSIBLE",
+    "final_severity": "medium",
+    "reason": "Static parts verified: run_commands iterates process.stdout inside the script run with no timeout and keeps no handle (:2843-2863); the non-live branch blocks in subprocess.run (:2871); the DFN loop starts one detached runner per selected model with no cap (:4741-4781). Runtime behaviour on rerun was not exercised (no server allowed); the orphaned child more likely dies at its next print on a closed pipe than runs to completion, which still leaves partial outputs (CODE-6).",
+    "reproduction": "Read streamlit_app.py:2837-2883 and :4725-4784. No dashboard server or DFM job started."
+  },
+  {
+    "id": "CODE-13",
+    "verdict": "CONFIRMED",
+    "final_severity": "low",
+    "reason": "Reproduced: 16 of 30 keywords generated for the real export exceed 8 characters, no collisions (9 collisions if a reader truncated to 8), and P50 siblings are aliased while P10/P90 are not. The Petrel-compatibility impact is weaker than stated: the Petrel-generated reference GRDECL in the repo itself uses DIPAZIMUTH (10) and YOUNGSMODPA (11), so Petrel accepts long keywords; strict Eclipse readers remain the only concern.",
+    "reproduction": "evidence/verify_S2/code13/kw.py; grep of reference_examples/michael_dfn_example/FaultedGridGeometryPropertyTest.GRDECL:99,122."
+  },
+  {
+    "id": "CODE-14",
+    "verdict": "DOWNGRADE",
+    "final_severity": "low",
+    "reason": "Mismatch is real (requirements-dashboard.txt: streamlit>=1.36, pandas>=2.0, numpy>=1.24 vs pyproject streamlit>=1.62, pandas>=3.0.5, numpy>=2.5.2; the code uses st.fragment, st.dialog and 13 width=\"stretch\" calls). But pip resolves the newest satisfying release in a fresh environment, so breakage only occurs when an old Streamlit is already installed; this is a stale-file hygiene issue with a trivial fix.",
+    "reproduction": "cat requirements-dashboard.txt, pyproject.toml:7-12; grep width=\"stretch\" (13), st.fragment, st.dialog; README.md:98, dashboard/README.md:14, docs/getting_started/quickstart.md:24."
+  },
+  {
+    "id": "CODE-15",
+    "verdict": "CONFIRMED",
+    "final_severity": "low",
+    "reason": "Running the script with its default --grdecl and --geocosm-export raises 'ValueError: gassum_base_tmap.txt is missing required column(s): point id' (:176) because the default export already carries CellIndex; nothing in the dashboard or docs references the script.",
+    "reproduction": "scripts/prepare_geocosm_cellindex_handoff.py --output-dir evidence/verify_S2/code15/out (defaults otherwise; fails before writing); grep for callers."
+  },
+  {
+    "id": "CODE-16",
+    "verdict": "REJECTED",
+    "final_severity": "low",
+    "reason": "The unit-level observation is true (without_keyword_block compares case-sensitively), but the claimed outcome is not reachable: with an uppercase-FACIES source the script fails at :116 (expanded_facies_values -> tokenize_grdecl 'missing required GRDECL keyword(s): Facies') before any output is opened, so no duplicate FACIES block is written. With a 'Facies' source the block is removed correctly. The real, different defect is the hard-coded 'Facies' keyword (a loud ValueError, no --property option).",
+    "reproduction": "evidence/verify_S2/code16/run.py (Facies source -> one FACIES block; FACIES source -> ValueError, no output file)."
+  },
+  {
+    "id": "CODE-17",
+    "verdict": "CONFIRMED",
+    "final_severity": "low",
+    "reason": "grdecl_coverage_counts (:3463-3471) excludes only -77777 while facies_tmap_coverage (:3474-3485) excludes -999 and -77777; a field of -999 is counted as fully populated by the former and empty by the latter. The metric is shown in the Tab 2 body (:4267), not Tab 3, and -999 only reaches a GRDECL if the return itself uses it (the scripts write -77777).",
+    "reproduction": "evidence/verify_S2/code5/stale.py (last line: coverage_counts with -999 -> (2, 2) vs facies_tmap_coverage -> {1: (2, 0)})."
+  },
+  {
+    "id": "CODE-18",
+    "verdict": "CONFIRMED",
+    "final_severity": "low",
+    "reason": "Both containment checks use a lower-cased startswith on the project root plus a hard-coded backslash (:1687, :1729); on POSIX the separator never matches, so remove_project rejects every sub-folder. No effect on the Windows-only target (taskkill, .exe, Windows CI build); correctly typed as an improvement.",
+    "reproduction": "Read streamlit_app.py:1672-1700 and :1715-1730; .github/workflows/windows-portable.yml runs-on."
+  }
+]

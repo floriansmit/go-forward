@@ -15,6 +15,16 @@ In **Structural evolution**, enable plate bending to choose a local, regional or
 3. Enable **Define discrete facies**, choose a model property, and give each range a name, colour and project code. Each boundary belongs to the class beginning there. Use the 2D section to inspect a transect, the 3D model for the outer geometry, or the fence diagram for intersecting sections.
 4. **Save prepared grid** selects the new named GRDECL. Use **Add to source GRDECLs**, then select it in **FSM → FDM**. The grid retains modelled thickness in `BDLTHICK`; a seismic tie adds `FITTHICK` in metres. The companion JSON records the horizons, fitting statistics and facies rules.
 
+## Sediment transport and environment calculator
+
+For mixed siliciclastic deposits, enable **Track sediment classes through erosion and deposition** before preparing the run. Set river loads and erodibility per class. **Sort sediment classes during downslope transport** adds separate land and marine mobility for each class. Choose equal mobility or an editable finer-grain scenario. Each slider multiplies the corresponding reference diffusion coefficient for transfers originating on that side of sea level. The surface processes tab shows the resulting coefficients in m²/year. This extension uses Badlands stream-power and slope-driven transport. The grain-size preset is a sensitivity scenario that needs calibration.
+
+New tracked runs record each class at the same instant and layer boundary as regular stratigraphy. The exporter maps the class thicknesses to the regular nodes using the solver’s interpolation, then weights the local mixtures by preserved layer thickness at the cell corners. **BDLP1**, **BDLP2** and subsequent properties hold volume percentages. The manifest maps each keyword to its sediment name. **BDLCOV** is the percentage of cell volume with class information. Cells with incomplete support receive −1 for class percentages. Older exports and bulk runs can still use their available properties.
+
+Under **Define discrete facies → Environment calculator**, combine sediment percentage, depositional water depth, slope, porosity, preserved accumulation rate or thickness. Positive water depth is offshore. Preserved accumulation rate is modelled thickness divided by layer duration. Fitting the model to seismic preserves its interpreted composition and depositional attributes. Choose **All** or **Any** conditions per environment. Earlier rules take priority and a named fallback captures the remaining cells. Starter rules and cutoffs are editable interpretations.
+
+**Calculate properties** accepts named arithmetic expressions, including a sum of sediment percentages or a sand-to-mud ratio. Undefined ratios and missing inputs cannot satisfy numerical conditions. Calculated properties, FDM codes and the rule recipe are saved with the prepared GRDECL. Calculated properties use −1e30 for missing values in the export.
+
 ## Runtime
 
 The default is **Managed (automatic)**. End users do not enter interpreter

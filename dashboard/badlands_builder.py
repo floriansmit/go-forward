@@ -307,6 +307,43 @@ def model_builder(key, output_editor):
                 [["Sand", 0.25, 1e-6, 5.0, 2650.0], ["Mud", 0.01, 5e-7, 30.0, 2600.0]],
                 key + "classes",
             )
+            if classes and st.toggle(
+                "Sort sediment classes during downslope transport",
+                key=key + "sort",
+                help="Choose the share of the land and marine diffusion coefficients used by each class. River incision and wave D50 retain their own controls.",
+            ):
+                st.caption(
+                    "100% uses the reference diffusion coefficients. A smaller percentage moves less of that class under the same slope. Calibrate these scenario values against well and seismic observations."
+                )
+                scenario = st.radio(
+                    "Class mobility scenario",
+                    ["Equal mobility", "Finer grains more mobile"],
+                    horizontal=True,
+                    key=key + "mobility",
+                )
+                sizes = [c["grain_mm"] for c in classes]
+                for i, c in enumerate(classes):
+                    # An editable end-member sensitivity scenario, not an empirical grain-size law.
+                    fraction = (
+                        1.0
+                        if scenario == "Equal mobility" or max(sizes) == min(sizes)
+                        else 1.0
+                        - 0.75 * (sizes[i] - min(sizes)) / (max(sizes) - min(sizes))
+                    )
+                    for col, region in zip(
+                        st.columns(2), ("land", "marine"), strict=True
+                    ):
+                        c["diffusion_" + region] = (
+                            col.slider(
+                                f"{c['name']} {region} mobility (%)",
+                                0,
+                                100,
+                                round(100 * fraction),
+                                key=key + scenario + str(i) + region,
+                                help="50% halves this class’s diffusive flux from that donor environment. The finer-grain example spans 25–100%.",
+                            )
+                            / 100
+                        )
             active = st.number_input(
                 "Active layer thickness (m)",
                 min_value=0.001,
@@ -732,6 +769,19 @@ def model_builder(key, output_editor):
             ("marine_diffusion", "Marine diffusion (m²/year)"),
         ]:
             number(field, label, min_value=0.0, format="%.6g")
+        if classes and "diffusion_land" in classes[0]:
+            st.table(
+                [
+                    {
+                        "Sediment": c["name"],
+                        "Land diffusion (m²/yr)": cfg["aerial_diffusion"]
+                        * c["diffusion_land"],
+                        "Marine diffusion (m²/yr)": cfg["marine_diffusion"]
+                        * c["diffusion_marine"],
+                    }
+                    for c in classes
+                ]
+            )
         resistance = resistance_controls(key, xs, ys, classes)
     metadata = dict(
         flexure=flexure,

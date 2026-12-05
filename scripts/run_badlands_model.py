@@ -34,6 +34,11 @@ def main() -> None:
             return initialize(*args, **kwargs)
 
         plate.initialize = initialize_load
+    if getattr(model,"straTIN",None) is not None:
+        from badlands_class_transport import configure_classes
+        settings = Path("settings.json")
+        config = json.loads(settings.read_text(encoding="utf-8")) if settings.exists() else {}
+        configure_classes(model, config.get("model_builder",{}).get("classes",[]))
     model.run_to_time(model.input.tEnd, verbose=True)
     Path("runtime.json").write_text(json.dumps({
         "python": platform.python_version(), "badlands": importlib.metadata.version("badlands"),

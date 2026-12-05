@@ -204,140 +204,29 @@ def result_workbench(selected, source_dir, key):
         help="Group active cells by ranges of a model property. These classes represent your interpretation of the model.",
     )
     if interpret:
-        names = {
-            "BDLPALEO": "Depositional elevation (m)",
-            "BDLTHICK": "Modelled layer thickness (m)",
-            "PORO": "Modelled porosity (fraction)",
-            "FITTHICK": "Seismic-fitted layer thickness (m)",
-            "BDLLAYER": "Depositional layer number",
-        }
-        previous = next(
-            (entry for entry in reversed(history) if entry["operation"] == "classify"),
-            {},
+        advanced = st.radio(
+            "Classification method",
+            ["Property ranges", "Environment calculator"],
+            horizontal=True,
+            index=int("environment_calculator" in manifest),
+            key=key + "method",
         )
-        fields = [k for k in names if k in props]
-        field = st.selectbox(
-            "Classify cells by",
-            fields,
-            index=fields.index(previous["property"])
-            if previous.get("property") in fields
-            else 0,
-            format_func=names.get,
-            key=key + "field",
-        )
-        values = props[field][active]
-        st.caption(
-            f"Active values range from {values.min():.4g} to {values.max():.4g}. The first row includes everything below the second row’s boundary. Each later row includes its lower bound."
-        )
-        if previous.get("property") == field:
-            seeds = [(r["lower"], r["code"]) for r in previous["rules"]]
-        elif field == "BDLPALEO" and "facies_definitions" not in manifest:
-            order = ["offshore", "shallow_marine", "terrestrial"]
-            seeds = [
-                (bound, manifest["facies_codes"][name])
-                for name, bound in zip(order, [None, -manifest["shallow_depth_m"], 0])
-            ]
+        if advanced == "Environment calculator":
+            from badlands_environment_panel import environment_editor
+
+            definitions = environment_editor(
+                props, active, manifest, project, key + "env"
+            )
+            history.append(
+                dict(
+                    operation="environment rules",
+                    recipe=manifest["environment_calculator"],
+                )
+            )
         else:
-            codes = sorted(map(int, definitions))
-            bounds = sorted(
-                set(
-                    float(x)
-                    for x in np.quantile(values, [1 / 3, 2 / 3])
-                    if values.min() < x <= values.max()
-                )
+            definitions = range_editor(
+                manifest, history, props, active, project, definitions, key
             )
-            seeds = list(zip([None, *bounds], codes))
-        rows = [
-            {
-                "From": bound,
-                "Code": code,
-                "Name": project.get("facies_names", {}).get(
-                    str(code), definitions[str(code)]["name"]
-                ),
-                "Colour": project.get("facies_colors", {}).get(
-                    str(code), definitions[str(code)]["color"]
-                ),
-            }
-            for bound, code in seeds
-        ]
-        if project.get("facies_names"):
-            with st.expander("Project facies codes"):
-                st.table(
-                    [{"Code": k, "Name": v} for k, v in project["facies_names"].items()]
-                )
-        rulekey = key + field
-        count = st.number_input(
-            "Number of facies",
-            1,
-            100,
-            len(rows),
-            key=rulekey + "count",
-            help="Start with two or three classes. Add a class when observations support another boundary.",
-        )
-        used = set(map(int, project.get("facies_names", {}))) | set(
-            map(int, definitions)
-        )
-        for i in range(len(rows), count):
-            code = max(used, default=0) + 1
-            used.add(code)
-            previous = rows[-1]["From"] if rows else None
-            bound = (
-                float(values.max())
-                if previous is None
-                else float(previous) + max(float(np.ptp(values)) / 10, 0.01)
-            )
-            rows.append(
-                dict(From=bound, Code=code, Name=f"Facies {code}", Colour="#9b7562")
-            )
-        rows = rows[:count]
-        for i, row in enumerate(rows):
-            col = st.columns([3, 1, 2, 1])
-            rowkey = rulekey + str(i)
-            row["Name"] = col[0].text_input(
-                "Facies name", row["Name"], key=rowkey + "label"
-            )
-            row["Colour"] = col[1].color_picker(
-                "Colour", row["Colour"], key=rowkey + "colour"
-            )
-            if i:
-                row["From"] = col[2].number_input(
-                    "Starts at",
-                    value=float(row["From"]),
-                    format="%.6g",
-                    key=rowkey + "bound",
-                    help="At this value the cell enters this facies. Use the same units as the selected property.",
-                )
-            else:
-                col[2].caption("Includes lowest values")
-            row["Code"] = col[3].number_input(
-                "FDM code",
-                min_value=1,
-                value=int(row["Code"]),
-                key=rowkey + "code",
-                help="Reuse a project code and name, or choose an unused positive integer.",
-            )
-        props["Facies"], definitions = classify(props[field], active, rows)
-        manifest.update(
-            facies_definitions=definitions,
-            facies_codes={v["name"]: int(k) for k, v in definitions.items()},
-            facies_method=f"User-defined ranges of {field}",
-        )
-        history.append(
-            dict(
-                operation="classify",
-                property=field,
-                rules=[
-                    dict(lower=float(r["From"]) if i else None, code=int(r["Code"]))
-                    for i, r in enumerate(rows)
-                ],
-            )
-        )
-        st.caption(
-            " · ".join(
-                f"{d['name']} {np.count_nonzero(active & (props['Facies'] == int(c))):,} cells"
-                for c, d in definitions.items()
-            )
-        )
     show_grid(grid_from_nodes(nodes, active), props["Facies"], definitions, key)
     if tie or interpret:
         name = st.text_input(
@@ -358,3 +247,142 @@ def result_workbench(selected, source_dir, key):
             )
             return target
     return None
+
+
+def range_editor(manifest, history, props, active, project, definitions, key):
+    names = {
+        "BDLPALEO": "Depositional elevation (m)",
+        "BDLTHICK": "Modelled layer thickness (m)",
+        "PORO": "Modelled porosity (fraction)",
+        "FITTHICK": "Seismic-fitted layer thickness (m)",
+        "BDLLAYER": "Depositional layer number",
+    }
+    manifest.pop("environment_calculator", None)
+    previous = next(
+        (entry for entry in reversed(history) if entry["operation"] == "classify"),
+        {},
+    )
+    fields = [k for k in names if k in props]
+    field = st.selectbox(
+        "Classify cells by",
+        fields,
+        index=fields.index(previous["property"])
+        if previous.get("property") in fields
+        else 0,
+        format_func=names.get,
+        key=key + "field",
+    )
+    values = props[field][active]
+    st.caption(
+        f"Active values range from {values.min():.4g} to {values.max():.4g}. The first row includes everything below the second row’s boundary. Each later row includes its lower bound."
+    )
+    if previous.get("property") == field and all(
+        str(r["code"]) in definitions for r in previous["rules"]
+    ):
+        seeds = [(r["lower"], r["code"]) for r in previous["rules"]]
+    elif field == "BDLPALEO" and "facies_definitions" not in manifest:
+        order = ["offshore", "shallow_marine", "terrestrial"]
+        seeds = [
+            (bound, manifest["facies_codes"][name])
+            for name, bound in zip(order, [None, -manifest["shallow_depth_m"], 0])
+        ]
+    else:
+        codes = sorted(map(int, definitions))
+        bounds = sorted(
+            set(
+                float(x)
+                for x in np.quantile(values, [1 / 3, 2 / 3])
+                if values.min() < x <= values.max()
+            )
+        )
+        seeds = list(zip([None, *bounds], codes))
+    rows = [
+        {
+            "From": bound,
+            "Code": code,
+            "Name": project.get("facies_names", {}).get(
+                str(code), definitions[str(code)]["name"]
+            ),
+            "Colour": project.get("facies_colors", {}).get(
+                str(code), definitions[str(code)]["color"]
+            ),
+        }
+        for bound, code in seeds
+    ]
+    if project.get("facies_names"):
+        with st.expander("Project facies codes"):
+            st.table(
+                [{"Code": k, "Name": v} for k, v in project["facies_names"].items()]
+            )
+    rulekey = key + field
+    count = st.number_input(
+        "Number of facies",
+        1,
+        100,
+        len(rows),
+        key=rulekey + "count",
+        help="Start with two or three classes. Add a class when observations support another boundary.",
+    )
+    used = set(map(int, project.get("facies_names", {}))) | set(map(int, definitions))
+    for i in range(len(rows), count):
+        code = max(used, default=0) + 1
+        used.add(code)
+        previous = rows[-1]["From"] if rows else None
+        bound = (
+            float(values.max())
+            if previous is None
+            else float(previous) + max(float(np.ptp(values)) / 10, 0.01)
+        )
+        rows.append(
+            dict(From=bound, Code=code, Name=f"Facies {code}", Colour="#9b7562")
+        )
+    rows = rows[:count]
+    for i, row in enumerate(rows):
+        col = st.columns([3, 1, 2, 1])
+        rowkey = rulekey + str(i)
+        row["Name"] = col[0].text_input(
+            "Facies name", row["Name"], key=rowkey + "label"
+        )
+        row["Colour"] = col[1].color_picker(
+            "Colour", row["Colour"], key=rowkey + "colour"
+        )
+        if i:
+            row["From"] = col[2].number_input(
+                "Starts at",
+                value=float(row["From"]),
+                format="%.6g",
+                key=rowkey + "bound",
+                help="At this value the cell enters this facies. Use the same units as the selected property.",
+            )
+        else:
+            col[2].caption("Includes lowest values")
+        row["Code"] = col[3].number_input(
+            "FDM code",
+            min_value=1,
+            value=int(row["Code"]),
+            key=rowkey + "code",
+            help="Reuse a project code and name, or choose an unused positive integer.",
+        )
+    props["Facies"], definitions = classify(props[field], active, rows)
+    manifest.update(
+        facies_definitions=definitions,
+        facies_codes={v["name"]: int(k) for k, v in definitions.items()},
+        facies_method=f"User-defined ranges of {field}",
+    )
+    history.append(
+        dict(
+            operation="classify",
+            property=field,
+            rules=[
+                dict(lower=float(r["From"]) if i else None, code=int(r["Code"]))
+                for i, r in enumerate(rows)
+            ],
+        )
+    )
+    st.caption(
+        " · ".join(
+            f"{d['name']} {np.count_nonzero(active & (props['Facies'] == int(c))):,} cells"
+            for c, d in definitions.items()
+        )
+    )
+    return definitions

@@ -212,9 +212,9 @@ def add_forcing(root, folder, dem, duration, layer_interval, design):
         rivers = ET.SubElement(root, "rivers")
         fields(rivers, {"riverNb": len(sources)})
         for s in sources:
-            if s["class"] not in names:
+            if classes and s.get("class") not in names:
                 raise ValueError("Each sediment source must reference a defined class.")
-            i = names.index(s["class"])
+            i = names.index(s["class"]) if classes else 0
             if not (
                 0 <= s["start_yr"] < s["end_yr"] <= duration
                 and dem[:, 0].min() <= s["x_m"] <= dem[:, 0].max()
@@ -234,7 +234,7 @@ def add_forcing(root, folder, dem, duration, layer_interval, design):
                     "rposY": s["y_m"],
                     "rQw": s["water_m3_yr"],
                     "rQs": s["load_Mt_yr"],
-                    "rhoS": classes[i]["density_kg_m3"],
+                    "rhoS": classes[i]["density_kg_m3"] if classes else 2650.0,
                     "rck": i,
                 },
             )
@@ -275,6 +275,10 @@ def add_forcing(root, folder, dem, duration, layer_interval, design):
             )
         if min(np.ptp(dem[:, 0]), np.ptp(dem[:, 1])) / waves["spacing"] < 2:
             raise ValueError("Wave grid needs at least three nodes on each axis.")
+        periods = {}
+        for climate in waves["events"]:
+            interval = (climate["start_yr"], climate["end_yr"])
+            periods.setdefault(interval, []).append(climate)
         fields(root.find("time"), {"maxdt": step})
         fields(
             ET.SubElement(root, "waveglobal"),
@@ -284,23 +288,39 @@ def add_forcing(root, folder, dem, duration, layer_interval, design):
                 "wres": waves["spacing"],
                 "wbase": waves["base_m"],
                 "d50": waves["d50_mm"] / 1000,
-                "events": len(waves["events"]),
+                "events": len(periods),
             },
         )
-        for row in ordered_periods(waves["events"], "Wave"):
-            length = row["end_yr"] - row["start_yr"]
+        intervals = [dict(start_yr=a, end_yr=b) for a, b in periods]
+        for row in ordered_periods(intervals, "Wave"):
+            t0, t1 = row["start_yr"], row["end_yr"]
+            climates = periods[t0, t1]
+            if (t1 - t0) % step:
+                raise ValueError("Wave interval durations must be whole wave steps.")
+            activity = [c.get("activity_pct", 100.0) for c in climates]
             if (
-                length % step
-                or not np.isfinite(row["height_m"])
-                or row["height_m"] <= 0
-                or not 0 <= row["direction_deg"] <= 360
+                not np.isfinite(activity).all()
+                or min(activity) <= 0
+                or sum(activity) > 100 + 1e-10
             ):
                 raise ValueError(
-                    "Each wave interval needs whole wave steps, positive height and a direction in 0–360 degrees."
+                    "Wave climate activity must be positive and total at most 100% per interval."
                 )
             event = ET.SubElement(root, "wave")
-            fields(event, {"start": row["start_yr"], "end": row["end_yr"], "climNb": 1})
-            fields(
-                ET.SubElement(event, "climate"),
-                {"perc": 1, "hs": row["height_m"], "dir": row["direction_deg"]},
-            )
+            fields(event, {"start": t0, "end": t1, "climNb": len(climates)})
+            used = 0.0
+            for c, pct in zip(climates, activity):
+                if (
+                    not np.isfinite(c["height_m"])
+                    or c["height_m"] <= 0
+                    or not 0 <= c["direction_deg"] <= 360
+                ):
+                    raise ValueError(
+                        "Wave heights must be positive and directions between 0 and 360 degrees."
+                    )
+                fraction = min(pct / 100.0, 1.0 - used)
+                fields(
+                    ET.SubElement(event, "climate"),
+                    {"perc": fraction, "hs": c["height_m"], "dir": c["direction_deg"]},
+                )
+                used += fraction

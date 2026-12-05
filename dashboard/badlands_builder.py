@@ -12,6 +12,7 @@ from badlands_design import (
     read_numbers,
     surface,
 )
+from badlands_markers import marker_ages
 from badlands_map_editor import map_editor
 from badlands_fsm import DEFAULTS, regular_grid
 
@@ -21,7 +22,9 @@ def edit_rows(label, columns, rows, key):
     frame = pd.DataFrame(rows, columns=columns)
     for column in columns:
         frame[column] = frame[column].astype(
-            "str" if column in {"name", "map_file", "class"} else "float64"
+            "str"
+            if column in {"name", "map_file", "class", "marker", "well", "inlet"}
+            else "float64"
         )
     return (
         st.data_editor(
@@ -77,9 +80,45 @@ def map_view(x, y, z, title, unit, key):
     st.plotly_chart(fig, key=key + "plot")
 
 
+def forcing_intervals(label, fields, defaults, key, start):
+    basis = st.radio(
+        "Schedule units",
+        ["Elapsed years", "Geological age (Ma)"],
+        horizontal=True,
+        key=key + "units",
+    )
+    state = st.session_state.setdefault(
+        key + "draft", {"basis": basis, "seed": defaults, "revision": 0}
+    )
+    if state["basis"] != basis:
+        state.update(
+            basis=basis,
+            seed=state.get("records", defaults),
+            revision=state["revision"] + 1,
+        )
+    initial = pd.DataFrame(state["seed"], columns=fields)
+    if basis == "Geological age (Ma)":
+        for old, new in [("start_yr", "older_Ma"), ("end_yr", "younger_Ma")]:
+            initial[old] = start - initial[old] / 1e6
+            initial.rename(columns={old: new}, inplace=True)
+    records = edit_rows(
+        label,
+        initial.columns,
+        initial.values.tolist(),
+        key + basis + str(state["revision"]),
+    )
+    if basis == "Geological age (Ma)":
+        for r in records:
+            r["start_yr"] = round((start - r.pop("older_Ma")) * 1e6, 8)
+            r["end_yr"] = round((start - r.pop("younger_Ma")) * 1e6, 8)
+    state["records"] = records
+    return records
+
+
 def model_builder(key, output_editor):
     (
         domain,
+        framework,
         sediments,
         structure,
         eustasy,
@@ -92,6 +131,7 @@ def model_builder(key, output_editor):
     ) = st.tabs(
         [
             "Model domain",
+            "Age framework",
             "Sediment classes",
             "Structural evolution",
             "Eustasy & cyclicity",
@@ -156,6 +196,63 @@ def model_builder(key, output_editor):
             cols[1],
             min_value=0.000001,
         )
+    with framework:
+        st.caption(
+            "Name dated horizons for correlation to wells. Elapsed time is measured from the oldest model age."
+        )
+        f = st.file_uploader(
+            "Import marker ages (CSV: marker, age_Ma)",
+            type=["csv"],
+            key=key + "markerfile",
+        )
+        marker_input = []
+        if f:
+            import io
+
+            table = pd.read_csv(io.BytesIO(f.getvalue()))
+            if not {"marker", "age_Ma"} <= set(table.columns):
+                raise ValueError("The framework CSV needs marker and age_Ma columns.")
+            marker_input = table[["marker", "age_Ma"]].to_dict("records")
+        marker_rows = edit_rows(
+            "Dated horizons", ["marker", "age_Ma"], marker_input, key + "markerages"
+        )
+        markers = marker_ages(marker_rows, start, end)
+        if markers:
+            elapsed = np.array([(start - age) * 1e6 for age in markers.values()])
+            if st.checkbox(
+                "Align depositional layer boundaries to markers", key=key + "align"
+            ):
+                import math
+
+                intervals = [
+                    cfg["layer_interval_years"],
+                    cfg["output_interval_years"],
+                    *elapsed,
+                ]
+                if not all(abs(v - round(v)) <= 1e-6 for v in intervals):
+                    raise ValueError(
+                        "Automatic alignment needs whole-year marker offsets and intervals."
+                    )
+                interval = math.gcd(*(round(v) for v in intervals))
+                if interval < 1:
+                    raise ValueError("Choose a positive output and layer interval.")
+                cfg["layer_interval_years"] = float(interval)
+                st.info(
+                    f"Solver layer interval: {interval:,} yr ({duration / interval:,.0f} layers)."
+                )
+            indices = np.floor(elapsed / cfg["layer_interval_years"] + 0.5).astype(int)
+            st.dataframe(
+                pd.DataFrame(
+                    {
+                        "Marker": list(markers),
+                        "Age (Ma)": list(markers.values()),
+                        "Elapsed time (yr)": elapsed,
+                        "Nearest boundary (Ma)": start
+                        - indices * cfg["layer_interval_years"] / 1e6,
+                    }
+                ),
+                hide_index=True,
+            )
     with sediments:
         tracking = st.checkbox(
             "Track sediment classes through erosion and deposition", key=key + "track"
@@ -403,45 +500,48 @@ def model_builder(key, output_editor):
         st.caption(
             "Define one inlet per class and interval. Co-located entries add their sediment and water fluxes."
         )
-        rows = []
+        fields = [
+            "inlet",
+            "start_yr",
+            "end_yr",
+            "x_m",
+            "y_m",
+            "water_m3_yr",
+            "load_Mt_yr",
+        ]
         if tracking:
-            rows = edit_rows(
-                "River inputs",
-                [
-                    "class",
-                    "start_yr",
-                    "end_yr",
-                    "x_m",
-                    "y_m",
-                    "water_m3_yr",
-                    "load_Mt_yr",
-                ],
-                [],
-                key + "rivers",
+            fields.insert(1, "class")
+            st.caption(
+                "Available sediment classes: "
+                + ", ".join(str(c["name"]) for c in classes)
             )
-            if rows:
-                frame = pd.DataFrame(rows)
-                fig = go.Figure(
-                    go.Scatter(
-                        x=frame.x_m,
-                        y=frame.y_m,
-                        text=frame["class"],
-                        mode="markers+text",
-                    )
-                )
-                fig.update_layout(
-                    title="Sediment inlets",
-                    xaxis=dict(title="Easting (m)", range=[xs.min(), xs.max()]),
-                    yaxis=dict(
-                        title="Northing (m)",
-                        range=[ys.min(), ys.max()],
-                        scaleanchor="x",
-                    ),
-                )
-                st.plotly_chart(fig, key=key + "inlets")
         else:
-            st.info(
-                "Enable sediment-class tracking to assign river sediment loads to classes."
+            st.caption("Bulk river supply uses a sediment density of 2,650 kg/m³.")
+        rows = forcing_intervals("River inputs", fields, [], key + "rivers", start)
+        if rows:
+            frame = pd.DataFrame(rows)
+            fig = go.Figure(
+                go.Scatter(
+                    x=frame.x_m, y=frame.y_m, text=frame.inlet, mode="markers+text"
+                )
+            )
+            fig.update_layout(
+                title="Sediment inlets",
+                xaxis=dict(title="Easting (m)", range=[xs.min(), xs.max()]),
+                yaxis=dict(
+                    title="Northing (m)", range=[ys.min(), ys.max()], scaleanchor="x"
+                ),
+            )
+            st.plotly_chart(fig, key=key + "inlets")
+            frame["Sediment supplied (Mt)"] = (
+                frame.end_yr - frame.start_yr
+            ) * frame.load_Mt_yr
+            frame["Water supplied (m³)"] = (
+                frame.end_yr - frame.start_yr
+            ) * frame.water_m3_yr
+            st.dataframe(
+                frame[["inlet", "Sediment supplied (Mt)", "Water supplied (m³)"]],
+                hide_index=True,
             )
     with climate:
         seasonal = st.checkbox("Define rainfall by interval", key=key + "variable_rain")
@@ -481,12 +581,32 @@ def model_builder(key, output_editor):
             base = b.number_input(
                 "Wave base depth (m)", value=20.0, min_value=0.1, key=key + "wbase"
             )
-            wave_events = edit_rows(
-                "Wave climates",
-                ["start_yr", "end_yr", "height_m", "direction_deg"],
-                [[0.0, duration, 1.0, 90.0]],
-                key + "waveevents",
+            st.caption(
+                "Use identical start/end times for climates in one interval. Activity is percent of that interval. Direction is where waves come from: east 0°, north 90°."
             )
+            wave_events = forcing_intervals(
+                "Wave climates",
+                ["start_yr", "end_yr", "height_m", "direction_deg", "activity_pct"],
+                [[0.0, duration, 1.0, 90.0, 100.0]],
+                key + "waveevents",
+                start,
+            )
+            if wave_events:
+                chart = go.Figure()
+                for r in wave_events:
+                    chart.add_scatterpolar(
+                        theta=[r["direction_deg"]] * 2,
+                        r=[0, r["height_m"]],
+                        mode="lines+markers",
+                        name=f"{r['start_yr']:g}–{r['end_yr']:g} yr · {r['activity_pct']:g}%",
+                    )
+                chart.update_layout(
+                    polar=dict(
+                        radialaxis_title="Height (m)",
+                        angularaxis=dict(direction="counterclockwise"),
+                    )
+                )
+                st.plotly_chart(chart, key=key + "waverose")
             wave_settings = dict(
                 interval=step, spacing=size, d50_mm=d50, base_m=base, events=wave_events
             )
@@ -514,6 +634,7 @@ def model_builder(key, output_editor):
             number(field, label, min_value=0.0, format="%.6g")
     metadata = dict(
         start_Ma=start,
+        markers=marker_rows,
         end_Ma=end,
         reference=provenance,
         cycles=cycles,

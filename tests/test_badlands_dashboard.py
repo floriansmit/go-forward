@@ -177,3 +177,26 @@ PHI.V/V : Porosity
     assert any("1 of 2 observations" in c.value for c in app.caption)
     assert any("2 of 2 observations" in c.value for c in app.caption)
     assert [float(m.value) for m in app.metric if m.label == "RMSE"] == [0,0]
+
+def test_age_framework_through_dashboard(dashboard_workspace,stratal_snapshot):
+    project=dashboard_workspace("Siliciclastics","siliciclastics")
+    key="badlands::Smoke_siliciclastics::"
+    app=AppTest.from_file(str(Path(__file__).resolve().parents[1]/"dashboard/streamlit_app.py"),default_timeout=60).run()
+    app.file_uploader(key=key+"markerfile").upload("ages.csv",b"marker,age_Ma\nM,0.0975").run()
+    app.checkbox(key=key+"align").check().run()
+    app.checkbox(key=key+"usewaves").check().run()
+    app.radio(key=key+"waveeventsunits").set_value("Geological age (Ma)").run()
+    assert not app.exception and not app.error
+    next(b for b in app.button if b.label=="Prepare run").click().run()
+    run=next((project/"FSM pyBadlands"/"runs").iterdir())
+    assert json.loads((run/"settings.json").read_text())["layer_interval_years"]==2500
+    source=run/"output"/"h5"/"sed.time1.hdf5"
+    source.parent.mkdir(parents=True)
+    shutil.copyfile(stratal_snapshot,source)
+    app.run()
+    app.checkbox(key=key+"compare").check().run()
+    mk=key+str(source)+"markers"
+    app.checkbox(key=mk+"enable").check().run()
+    app.file_uploader(key=mk+"csv").upload("picks.csv",b"well,marker,x_m,y_m,depth_m\nA,M,100,100,9").run()
+    assert not app.exception and not app.error
+    assert any("1 of 1 picks matched" in c.value and "1.00 m" in c.value for c in app.caption)

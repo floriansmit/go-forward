@@ -154,7 +154,10 @@ def render_badlands_tab(project_dir, source_dir, root, load_dataframe, visualize
         st.download_button("Download model XML", (run / "model.xml").read_bytes(), "model.xml", mime="application/xml", icon=":material/download:", key=key + "xml")
     with st.expander("Manual stratigraphy import or export"):
         files = stratal_files(run)
-        snapshot = st.selectbox("Regular stratigraphy snapshot", files, index=len(files) - 1 if files else None, format_func=lambda p: p.name, key=key + "snapshot")
+        snapshot_key = key + str(run) + "::snapshot"
+        if files and st.session_state.get(snapshot_key) not in files:
+            st.session_state[snapshot_key] = files[-1]
+        snapshot = st.selectbox("Regular stratigraphy snapshot", files, index=len(files) - 1 if files else None, format_func=lambda p: p.name, key=snapshot_key)
         path = st.text_input("External sed.timeN.hdf5 file (optional)", key=key + "external")
         source = Path(path.strip()) if path.strip() else snapshot
         filename = st.text_input("GRDECL filename", "badlands_fsm.grdecl", key=key + "filename")
@@ -174,7 +177,8 @@ def render_badlands_tab(project_dir, source_dir, root, load_dataframe, visualize
         elif st.checkbox("Open result comparison", key=key+"compare"):
             from badlands_comparison import compare_snapshot
             try:
-                compare_snapshot(source, key+str(source), saved_options)
+                settings = json.loads((run / "settings.json").read_text(encoding="utf-8")) if source in files else {}
+                compare_snapshot(source, key+str(source), saved_options, settings)
             except (OSError, ValueError, KeyError) as exc:
                 st.error(str(exc))
     exports = sorted((run / "grdecl").glob("*.grdecl"))

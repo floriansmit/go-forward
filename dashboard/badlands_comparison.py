@@ -33,11 +33,14 @@ def residuals(table, key, categorical=False):
     )
 
 
-def compare_snapshot(path, key, defaults):
+def compare_snapshot(path, key, defaults, settings=None):
     with h5py.File(path) as h:
         axes = strat_axes(h)
         xs, ys, order = axes
-        seis, well = st.tabs(["Seismic thickness", "Well logs"])
+        seis, well, markers = st.tabs(["Seismic thickness", "Well logs","Age–depth markers"])
+        with markers:
+            from badlands_marker_panel import marker_panel
+            marker_panel(h, axes, key+"markers", settings or {}, defaults)
         with seis:
             n = h["layThick"].shape[1]
             interval = (

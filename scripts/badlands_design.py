@@ -207,6 +207,55 @@ def add_forcing(root, folder, dem, duration, layer_interval, design):
                 fmt=["%.12g", "%d"],
             )
             fields(ET.SubElement(rocks, "erolay"), {"laymap": file})
+    flex = design.get("flexure")
+    if flex:
+        if not (
+            0 < flex["sediment"] < flex["mantle"]
+            and flex["te_km"] > 0
+            and flex["interval"] > 0
+        ):
+            raise ValueError(
+                "Flexure requires positive plate thickness, update interval and mantle density above sediment density."
+            )
+        edges = {"Fixed edges": "0Displacement0Slope", "Mirror across edges": "Mirror"}
+        fields(
+            ET.SubElement(root, "flexure"),
+            {
+                "ftime": flex["interval"],
+                "elasticH": 1000 * flex["te_km"],
+                "dsediment": flex["sediment"],
+                "dmantle": flex["mantle"],
+                "youngMod": 65e9,
+                "poisson": 0.25,
+                **{"boundary_" + edge: edges[flex["boundary"]] for edge in "WENS"},
+            },
+        )
+    substrate = design.get("substrate")
+    if substrate:
+        values = np.asarray(substrate["values"], float)
+        if values.shape != (len(dem),) or not np.isfinite(values).all():
+            raise ValueError("Substrate map must cover every DEM node.")
+        if classes:
+            if substrate["kind"] != "class" or np.any(
+                (values != np.rint(values)) | (values < 0) | (values >= len(classes))
+            ):
+                raise ValueError("Unknown substrate class in map.")
+            np.savetxt(
+                folder / "substratum_0.csv",
+                np.column_stack((np.full(len(dem), classes[0]["thickness_m"]), values)),
+                fmt=["%.12g", "%d"],
+            )
+        else:
+            k = float(root.findtext("sp_law/erodibility")) * values
+            if substrate["kind"] != "factor" or np.any(k <= 0):
+                raise ValueError("Mapped stream-power erodibility must be positive.")
+            np.savetxt(folder / "erodibility.csv", k, fmt="%.15g")
+            coeff = ET.SubElement(root, "erocoeff")
+            fields(coeff, {"erolayers": 1})
+            fields(
+                ET.SubElement(coeff, "erolay"),
+                {"eromap": "erodibility.csv", "thcst": 1e6},
+            )
     sources = design["sources"]
     if sources:
         rivers = ET.SubElement(root, "rivers")

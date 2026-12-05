@@ -22,6 +22,18 @@ def main() -> None:
 
     model = Model()
     model.load_xml(str(args.xml), verbose=True)
+    # gFlex 1.3.0 leaves q0=None after solving a direct qs load. Its next
+    # initialize() accepts an absent q0 with qs, but rejects that stale None.
+    if getattr(model, "flex", None) is not None and hasattr(model.flex, "flex") and importlib.metadata.version("gflex") == "1.3.0":
+        plate = model.flex.flex
+        initialize = plate.initialize
+
+        def initialize_load(*args, **kwargs):
+            if vars(plate).get("q0", False) is None and plate.qs is not None:
+                del plate.q0
+            return initialize(*args, **kwargs)
+
+        plate.initialize = initialize_load
     model.run_to_time(model.input.tEnd, verbose=True)
     Path("runtime.json").write_text(json.dumps({
         "python": platform.python_version(), "badlands": importlib.metadata.version("badlands"),

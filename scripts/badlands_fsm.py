@@ -151,27 +151,52 @@ def install_export(export: Path, source_dir: Path) -> Path:
     config_path = source_dir / "facies_config.json"
     names = {"terrestrial": "Badlands terrestrial proxy", "shallow_marine": "Badlands shallow marine proxy", "offshore": "Badlands offshore proxy"}
     codes = manifest["facies_codes"]
-    if config_path.exists():
-        config = json.loads(config_path.read_text(encoding="utf-8"))
-        missing = set(map(str, codes.values())) - set(config.get("facies_names", {}))
-        if missing:
-            raise ValueError(f"Facies codes {sorted(missing)} are absent from the project dictionary. Map to existing codes or use a new project.")
+    definitions = manifest.get("facies_definitions") or {
+        str(code): {"name": names[environment], "color": color}
+        for (environment, code), color in zip(codes.items(), ("#44915c", "#e5c343", "#4676b2"), strict=True)
+    }
     target = source_dir / export.name
-    if target.exists() or target.with_suffix(".badlands.json").exists():
-        raise FileExistsError(f"Source model already exists: {target}")
     source_dir.mkdir(parents=True, exist_ok=True)
-    with target.open("xb") as out:
-        out.write(export.read_bytes())
-    with target.with_suffix(".badlands.json").open("xb") as out:
-        out.write(manifest_path.read_bytes())
-    if not config_path.exists():
-        config = {
-            "facies_property": "Facies", "facies_names": {str(code): names[environment] for environment, code in codes.items()},
-            "facies_colors": {str(code): color for code, color in zip(codes.values(), ("#44915c", "#e5c343", "#4676b2"), strict=True)},
-            "facies_metadata": {str(code): {"tmap_enabled": True} for code in codes.values()},
-        }
-        with config_path.open("x", encoding="utf-8") as handle:
-            handle.write(json.dumps(config, indent=2) + "\n")
+    created = []
+    # Serialize dictionary merges from simultaneous dashboard sessions.
+    lock = source_dir / ".badlands-install.lock"
+    guard = lock.open("x")
+    try:
+        try:
+            if target.exists() or target.with_suffix(".badlands.json").exists():
+                raise FileExistsError(f"Source model already exists: {target}")
+            existing = config_path.exists()
+            config = json.loads(config_path.read_text(encoding="utf-8")) if existing else {
+                "facies_property": "Facies", "facies_names": {}, "facies_colors": {}, "facies_metadata": {}
+            }
+            known = config["facies_names"]
+            missing = set(definitions) - set(known)
+            if existing and missing and not manifest.get("facies_definitions"):
+                raise ValueError(f"Facies codes {sorted(missing)} are absent from the project dictionary. Map to existing codes or use a new project.")
+            if manifest.get("facies_definitions"):
+                for code in set(definitions) & set(known):
+                    if definitions[code]["name"] != known[code]:
+                        raise ValueError(f"Code {code} already means {known[code]!r} in this project. Match the name or choose another code.")
+            for code in missing:
+                known[code] = definitions[code]["name"]
+                config.setdefault("facies_colors", {})[code] = definitions[code]["color"]
+                config.setdefault("facies_metadata", {})[code] = {"tmap_enabled": True}
+            for src, dst in [(manifest_path, target.with_suffix(".badlands.json")), (export, target)]:
+                with src.open("rb") as inp, dst.open("xb") as out:
+                    created.append(dst)
+                    shutil.copyfileobj(inp, out)
+            if missing:
+                with tempfile.TemporaryDirectory(dir=source_dir) as folder:
+                    staged = Path(folder) / config_path.name
+                    staged.write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
+                    staged.replace(config_path)
+        except BaseException:
+            for dest in created:
+                dest.unlink(missing_ok=True)
+            raise
+    finally:
+        guard.close()
+        lock.unlink(missing_ok=True)
     return target
 
 

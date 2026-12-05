@@ -344,7 +344,7 @@ def write_grdecl(path, nodes, props, active):
                 ]
     with Path(path).open("x", encoding="utf-8") as f:
         f.write(
-            f"-- RESQML import; positive depth, metres\nSPECGRID\n{ni} {nj} {nk} 1 F /\nMAPAXES\n0 1000 0 0 1000 0 /\nGRIDUNIT\n'METRES' /\n"
+            f"-- Corner-point grid; positive depth, metres\nSPECGRID\n{ni} {nj} {nk} 1 F /\nMAPAXES\n0 1000 0 0 1000 0 /\nGRIDUNIT\n'METRES' /\n"
         )
         for key, values in [
             ("COORD", coord),

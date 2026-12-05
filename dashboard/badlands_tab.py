@@ -183,7 +183,20 @@ def render_badlands_tab(project_dir, source_dir, root, load_dataframe, visualize
                 st.error(str(exc))
     exports = sorted((run / "grdecl").glob("*.grdecl"))
     if exports:
+        pending = st.session_state.pop(key+"prepared_selection", None)
+        if pending in exports:
+            st.session_state[key+"result"] = pending
         selected = st.selectbox("Exported GRDECL", exports, format_func=lambda p: p.name, key=key + "result")
+        if st.toggle("Inspect facies and prepare for FDM", key=key+"workbench"):
+            from badlands_result_panel import result_workbench
+            try:
+                prepared = result_workbench(selected, source_dir, key)
+                if prepared:
+                    st.session_state[key+"prepared_selection"] = prepared
+                    st.rerun()
+            except (ValueError, KeyError, OSError) as exc:
+                st.error(str(exc))
+        st.caption("Add the selected grid to the project's source GRDECLs to use it in the FDM workflow.")
         st.download_button("Download GRDECL", selected.read_bytes(), selected.name, icon=":material/download:", key=key + "download")
         if st.button("Add to source GRDECLs", icon=":material/arrow_forward:", key=key + "adopt"):
             try:

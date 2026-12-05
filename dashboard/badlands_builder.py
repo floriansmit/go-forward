@@ -12,6 +12,7 @@ from badlands_design import (
     read_numbers,
     surface,
 )
+from badlands_processes import flexure_controls, resistance_controls
 from badlands_markers import marker_ages
 from badlands_map_editor import map_editor
 from badlands_fsm import DEFAULTS, regular_grid
@@ -26,9 +27,29 @@ def edit_rows(label, columns, rows, key):
             if column in {"name", "map_file", "class", "marker", "well", "inlet"}
             else "float64"
         )
+    hints = {
+        "age_Ma": "Millions of years before present. Use the interpreted age of the named horizon.",
+        "load_Mt_yr": "Annual mass in millions of tonnes. For example, 0.1 supplies 100,000 tonnes per year.",
+        "water_m3_yr": "Annual water volume. A mean discharge of 1 m³/s supplies about 31.56 million m³/year.",
+        "height_m": "Wave height in metres. The starter climate uses 1 m.",
+        "activity_pct": "Percentage of the interval occupied by this wave climate. Use 100 for one continuous climate.",
+        "period_yr": "Duration of one full sea-level cycle. For an orbital scenario, try 20,000, 41,000 or 100,000 years.",
+        "amplitude_m": "Maximum departure from the reference curve. A 5 m amplitude gives a 10 m peak-to-trough swing.",
+        "grain_mm": "Representative grain diameter. The example uses 0.25 mm sand and 0.01 mm silt-sized mud.",
+        "density_kg_m3": "Converts incoming sediment mass to volume. The sand example uses 2,650 kg/m³.",
+    }
     return (
         st.data_editor(
-            frame, key=key, num_rows="dynamic", hide_index=True, width="stretch"
+            frame,
+            key=key,
+            num_rows="dynamic",
+            hide_index=True,
+            width="stretch",
+            column_config={
+                c: st.column_config.NumberColumn(help=h)
+                for c, h in hints.items()
+                if c in columns
+            },
         )
         .dropna(how="all")
         .to_dict("records")
@@ -146,8 +167,25 @@ def model_builder(key, output_editor):
     cfg = DEFAULTS.copy()
 
     def number(field, label, parent=st, **kwargs):
+        hints = {
+            "spacing_m": "Distance between DEM nodes. Smaller spacing resolves finer features and increases runtime. This example starts at 500 m.",
+            "nx": "Number of nodes east–west. The starter model uses 31; domain width is (nodes − 1) × spacing.",
+            "ny": "Number of nodes north–south. The starter model uses 31; increase this to extend the domain.",
+            "roughness_m": "Standard deviation of the initial surface texture. Zero gives a smooth surface; the starter model uses 2 m.",
+            "output_interval_years": "Years between saved snapshots. The example saves every 10,000 years. Shorter intervals consume more disk space.",
+            "layer_interval_years": "Years represented by one depositional layer. The example uses 5,000 years. Shorter intervals resolve finer stratigraphy.",
+            "erodibility": "Stream-power coefficient. A larger value increases incision under the same slope and drainage area. Start with the project's 10⁻⁶ and calibrate to sediment yield.",
+            "aerial_diffusion": "Land-surface smoothing by downslope transport. Larger values soften relief faster. The starter model uses 0.01 m²/yr.",
+            "marine_diffusion": "Submarine smoothing. Larger values spread deposition farther downslope. The starter model uses 0.1 m²/yr.",
+            "rainfall_m_year": "Annual rainfall supplied to the drainage network. The starter model uses 1 m/yr; use a regional climate estimate.",
+            "sea_level_m": "Adds a constant elevation to the whole curve. Zero uses the reference as supplied.",
+        }
         cfg[field] = parent.number_input(
-            label, value=DEFAULTS[field], key=key + field, **kwargs
+            label,
+            value=DEFAULTS[field],
+            key=key + field,
+            help=hints.get(field),
+            **kwargs,
         )
         return cfg[field]
 
@@ -273,6 +311,7 @@ def model_builder(key, output_editor):
                 "Active layer thickness (m)",
                 min_value=0.001,
                 value=1.0,
+                help="Thickness mixed by erosion and deposition. The starter scenario uses 1 m.",
                 key=key + "active",
             )
     with structure:
@@ -517,7 +556,41 @@ def model_builder(key, output_editor):
             )
         else:
             st.caption("Bulk river supply uses a sediment density of 2,650 kg/m³.")
-        rows = forcing_intervals("River inputs", fields, [], key + "rivers", start)
+        inlet = st.radio(
+            "River supply",
+            ["Custom schedule", "Steady inlet", "Early sediment pulse"],
+            horizontal=True,
+            key=key + "riverpreset",
+            help="Start with a river at the middle of the southern model edge. Move its coordinates to your entry point in the schedule. Fluxes are example scenarios.",
+        )
+        defaults = []
+        if inlet != "Custom schedule":
+            if tracking and not classes:
+                raise ValueError("Add a sediment class before placing a river inlet.")
+            inflow = dict(
+                inlet="River A",
+                start_yr=0.0,
+                end_yr=duration,
+                x_m=float(np.median(xs)),
+                y_m=float(ys[1]),
+                water_m3_yr=31_557_600.0,
+                load_Mt_yr=0.01,
+            )
+            if tracking:
+                inflow["class"] = classes[0]["name"]
+            if inlet == "Early sediment pulse":
+                inflow.update(end_yr=duration / 2, load_Mt_yr=0.02)
+            defaults = [[inflow[f] for f in fields]]
+            st.caption(
+                "Example inlet discharge is 1 m³/s. Both presets deliver the same total sediment over the run."
+            )
+        rows = forcing_intervals(
+            "River inputs",
+            fields,
+            defaults,
+            key + "rivers" + (inlet if defaults else ""),
+            start,
+        )
         if rows:
             frame = pd.DataFrame(rows)
             fig = go.Figure(
@@ -567,28 +640,51 @@ def model_builder(key, output_editor):
                 "Wave update interval (yr)",
                 value=float(cfg["output_interval_years"]),
                 min_value=0.001,
+                help="Time between wave redistributions. Start at the snapshot interval.",
                 key=key + "twave",
             )
             size = b.number_input(
                 "Wave grid spacing (m)",
                 value=float(xs[1] - xs[0]),
                 min_value=1.0,
+                help="Spacing of the wave grid. Start at the DEM spacing.",
                 key=key + "wres",
             )
             d50 = a.number_input(
-                "Wave sediment D50 (mm)", value=0.1, min_value=0.001, key=key + "wd50"
+                "Wave sediment D50 (mm)",
+                value=0.1,
+                min_value=0.001,
+                help="Median grain diameter for wave transport. The starter value of 0.1 mm represents fine sand.",
+                key=key + "wd50",
             )
             base = b.number_input(
-                "Wave base depth (m)", value=20.0, min_value=0.1, key=key + "wbase"
+                "Wave base depth (m)",
+                value=20.0,
+                min_value=0.1,
+                help="Depth limit for wave redistribution. The starter scenario uses 20 m.",
+                key=key + "wbase",
             )
             st.caption(
                 "Use identical start/end times for climates in one interval. Activity is percent of that interval. Direction is where waves come from: east 0°, north 90°."
             )
+            climate_preset = st.radio(
+                "Wave climate scenario",
+                ["Persistent swell", "Seasonal reversal"],
+                horizontal=True,
+                key=key + "wavepreset",
+                help="The example climates use a 1 m wave height. Adjust directions and heights to match your basin.",
+            )
+            seasonal_waves = climate_preset == "Seasonal reversal"
+            climates = (
+                [[0.0, duration, 1.0, 90.0, 70.0], [0.0, duration, 1.0, 270.0, 30.0]]
+                if seasonal_waves
+                else [[0.0, duration, 1.0, 90.0, 100.0]]
+            )
             wave_events = forcing_intervals(
                 "Wave climates",
                 ["start_yr", "end_yr", "height_m", "direction_deg", "activity_pct"],
-                [[0.0, duration, 1.0, 90.0, 100.0]],
-                key + "waveevents",
+                climates,
+                key + "waveevents" + ("seasonal" if seasonal_waves else ""),
                 start,
             )
             if wave_events:
@@ -617,14 +713,18 @@ def model_builder(key, output_editor):
             value=0.52,
             min_value=0.001,
             max_value=0.999,
+            help="Initial pore volume fraction. The starter value 0.52 means 52% pore volume.",
             key=key + "poro0",
         )
         cfg["compaction_per_km"] = st.number_input(
             "Athy compaction coefficient (1/km)",
             value=0.47,
             min_value=0.001,
+            help="Controls how quickly porosity falls with burial. The starter value is 0.47 per kilometre.",
             key=key + "poroC",
         )
+    with structure:
+        flexure = flexure_controls(key, cfg["output_interval_years"])
     with processes:
         for field, label in [
             ("erodibility", "Bulk stream-power erodibility"),
@@ -632,7 +732,10 @@ def model_builder(key, output_editor):
             ("marine_diffusion", "Marine diffusion (m²/year)"),
         ]:
             number(field, label, min_value=0.0, format="%.6g")
+        resistance = resistance_controls(key, xs, ys, classes)
     metadata = dict(
+        flexure=flexure,
+        substrate_map=resistance["recipe"] if resistance else None,
         start_Ma=start,
         markers=marker_rows,
         end_Ma=end,
@@ -650,6 +753,8 @@ def model_builder(key, output_editor):
         wave_settings=wave_settings,
     )
     design = dict(
+        flexure=flexure,
+        substrate=resistance,
         metadata=metadata,
         events=events,
         curve=curve,

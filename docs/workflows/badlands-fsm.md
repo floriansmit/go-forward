@@ -6,6 +6,15 @@ next tab. MVP, Carbonates and Crystalline profiles retain their existing routes.
 The published v0.1.0 portable executable predates this stage; use this branch's
 source dashboard until a new executable release is built.
 
+## From a Badlands run to FDM
+
+In **Structural evolution**, enable plate bending to choose a local, regional or broad loading response. The plate settings explain the effective elastic thickness and load densities. Under surface processes, start with a uniform substrate or a west–east contact, then paint local changes. Bulk runs map erodibility multipliers. With sediment tracking enabled, the map selects the rock type in the uppermost substrate layer.
+
+1. Run the model and use **Compare model with seismic and wells** to assess thickness and marker ties.
+2. Select an exported GRDECL and open **Inspect facies and prepare for FDM**. For a seismic tie, upload top and base depth surfaces in the model coordinate system. Inspect the thickness multiplier and the map of thickness change. The fit keeps each layer’s proportional position within the interval. Cells touching a pillar with zero total model thickness are excluded and counted.
+3. Enable **Define discrete facies**, choose a model property, and give each range a name, colour and project code. Each boundary belongs to the class beginning there. Use the 2D section to inspect a transect, the 3D model for the outer geometry, or the fence diagram for intersecting sections.
+4. **Save prepared grid** selects the new named GRDECL. Use **Add to source GRDECLs**, then select it in **FSM → FDM**. The grid retains modelled thickness in `BDLTHICK`; a seismic tie adds `FITTHICK` in metres. The companion JSON records the horizons, fitting statistics and facies rules.
+
 ## Runtime
 
 The default is **Managed (automatic)**. End users do not enter interpreter

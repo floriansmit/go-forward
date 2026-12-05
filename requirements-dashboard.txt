@@ -4,3 +4,4 @@ pandas>=2.0
 numpy>=1.24
 h5py>=3.11
 scipy>=1.13
+lasio>=0.31,<1

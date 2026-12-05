@@ -62,11 +62,9 @@ open-source fork. Do not install the Badlands solver into GO-Forward's `.venv`.
 ## Prepare And Run
 
 1. Select or create a Siliciclastics project.
-2. Set initial topography, time intervals, rainfall, constant sea level,
-   uniform subsidence and surface-process parameters. Initial topography may
-   instead be a headerless whitespace-separated `X Y elevation` DEM.
+2. Define the model in the setup tabs described below.
 3. Set the depth datum, environmental facies mapping and thickness threshold
-   under GRDECL output, and approve first-use setup if needed.
+   under **Output properties**, and approve first-use setup if needed.
 4. Click **Run simulation**. The app saves inputs, prepares the managed runtime
    if necessary, simulates stratigraphy and automatically exports the latest
    regular HDF5 snapshot to GRDECL. Status/logs update automatically.
@@ -89,10 +87,29 @@ each output interval must divide into whole layer intervals. The DEM needs
 at least 3 x 3 nodes with equal X and Y spacing. An N x M nodal stratal grid
 produces (N-1) x (M-1) GRDECL columns, not N x M cells.
 
-The first version exposes constant climate, sea level and subsidence; it does
-not yet expose all Badlands forcing histories or sediment/lithology options.
-XML and model inputs are retained for reproducibility and external inspection.
-No model run or large output is committed to Git.
+### Model building
+
+| Tab | Inputs and effect |
+| --- | --- |
+| Model domain | Set the projected origin, equal XY spacing, node counts, oldest and youngest ages in Ma, for the simulation. An uploaded DEM supplies its own XY domain. |
+| Sediment classes | Optionally enable native Badlands rock tracking. Define substrate layers from top to bottom, initial thickness, erodibility, density and active-layer thickness. Grain diameter documents each class. The regular GRDECL export still classifies environmental facies from depositional elevation. |
+| Structural evolution | Create a four-corner initial elevation surface, add local highs or depressions, or import an XYZ grid. Enter successive tectonic intervals with four corner rates or upload a separate rate grid per interval. Inspect contours, 3D surfaces, easting sections and the age timeline. Rates are positive down in m/Myr. Badlands receives signed cumulative vertical displacement in metres for each interval. |
+| Eustasy & cyclicity | Choose a constant, edit age/elevation tie points, or import a two-column curve. On a Windows workstation with OpenFlow installed in the standard location the editor also lists the locally installed Haq and Miller/Sahagian tables. Select a covered age interval, add an offset and optional sinusoidal cycles with period in years, amplitude in metres and phase in degrees. The composite plotted in the editor is written to the run. |
+| Sediment supply | Supply tracked classes at projected XY inlets over elapsed-year intervals. Assign annual water discharge in m³/yr and sediment load in Mt/yr. Use coincident rows to mix classes and apportion the total water discharge across those rows. |
+| Transport processes | Set stream-power erodibility and aerial and marine hillslope diffusion. |
+| Waves impact | Enable Badlands wave-driven redistribution. Set wave-grid spacing, median grain diameter, update interval, wave base and a sequence of wave heights and directions. |
+| Climate | Set constant rainfall or a series of rainfall rates in m/yr covering the simulation. |
+| Simulation parameters | Set output and depositional-layer intervals, in years. |
+| Output properties | Set initial porosity and compaction, the GRDECL depth datum, minimum active thickness and environmental facies mapping. |
+
+The editor follows the clastic workflow documented in the DionisosFlow 2026 XES tutorial. Its controls generate [Badlands XML](https://badlands.readthedocs.io/en/latest/xml.html). The run directory contains the DEM, displacement maps, sea-level time series, any substrate maps and the saved settings. Reference curve files from the local OpenFlow installation are read on demand.
+
+### Comparing seismic and well observations
+
+Choose a saved run and a regular stratigraphy snapshot. Open **Compare model with seismic and wells**. Use projected XY in the same CRS and units as the model.
+
+- **Seismic thickness** sums the selected depositional layers and interpolates thickness at the XY locations in an interpreted isopach file. Supply XYZ in metres or interval two-way time in milliseconds with an interval velocity. The residual map and table use model minus observed thickness. Picks outside the grid are excluded from the statistics.
+- **Well logs** accepts LAS or named-column CSV. Choose the vertical depth and observed curve, enter the well XY and elevation of the log zero, and select metres or feet. Use TVD or a vertical well; convert deviated-well MD beforehand. Compare porosity (fraction or percent), project environmental facies codes, or a synthetic gamma-ray response with editable environmental end members. Only overlapping finite samples contribute to the scores. Export the matched values and residuals as CSV.
 
 The managed runtime is shared across projects and remains outside the source
 repository and model folders. `GO_FORWARD_RUNTIME_HOME` can override its host

@@ -11,6 +11,7 @@ dependencies = [
     "pandas>=3.0.5",
     "plotly>=6.9.0",
     "streamlit>=1.62.0",
+    "lasio>=0.31,<1",
 ]
 
 [project.optional-dependencies]

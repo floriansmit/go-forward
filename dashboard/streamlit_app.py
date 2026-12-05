@@ -3567,7 +3567,7 @@ def build_workflow_tabs(profile: str) -> tuple[list[object], object | None, obje
     if hidden_from is not None:
         st.markdown(
             f"""<style>
-            .st-key-workflow-tabs-shell [data-testid="stTab"]:nth-child(n + {hidden_from}) {{ display: none !important; }}
+            .st-key-workflow-tabs-shell [data-testid="stTab"]:not([role="tabpanel"] *):nth-child(n + {hidden_from}) {{ display: none !important; }}
             </style>""",
             unsafe_allow_html=True,
         )

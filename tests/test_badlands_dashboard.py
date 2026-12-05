@@ -143,3 +143,37 @@ def test_prepare_export_and_handoff(dashboard_workspace, tmp_path):
     assert (project / "original_grdecl" / "mini.grdecl").exists()
     app.checkbox(key="badlands::Smoke_siliciclastics::preview").check().run()
     assert not app.exception
+
+def test_builder_and_calibration_workflow(dashboard_workspace, stratal_snapshot):
+    project = dashboard_workspace("Siliciclastics", "siliciclastics")
+    key = "badlands::Smoke_siliciclastics::"
+    app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "dashboard/streamlit_app.py"),
+                            default_timeout=60).run()
+    app.checkbox(key=key+"track").check().run()
+    app.selectbox(key=key+"ref").select("User-defined table").run()
+    next(b for b in app.button if b.label == "Prepare run").click().run()
+    assert not app.exception
+    run = next((project / "FSM pyBadlands" / "runs").iterdir())
+    assert len(json.loads((run/"settings.json").read_text())["model_builder"]["classes"]) == 2
+    app.text_input(key=key+"external").set_value(str(stratal_snapshot)).run()
+    app.checkbox(key=key+"compare").check().run()
+    compare = key+str(stratal_snapshot)
+    app.file_uploader(key=compare+"isopach").upload("survey.csv",b"x,y,thickness\n50,75,30\n250,250,10").run()
+    las = b"""~Version
+VERS. 2.0 :
+WRAP. NO :
+~Well
+NULL. -999.25 :
+~Curve
+DEPT.M : Vertical depth
+PHI.V/V : Porosity
+~Ascii
+5 0.30
+15 0.20
+"""
+    app.file_uploader(key=compare+"log").upload("well.las",las).run()
+    assert not app.exception
+    assert not app.error
+    assert any("1 of 2 observations" in c.value for c in app.caption)
+    assert any("2 of 2 observations" in c.value for c in app.caption)
+    assert [float(m.value) for m in app.metric if m.label == "RMSE"] == [0,0]

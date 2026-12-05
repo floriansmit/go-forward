@@ -10,6 +10,7 @@ import hashlib
 import json
 import math
 import shutil
+import tempfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -45,7 +46,18 @@ def regular_grid(coords: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray
     return xs, ys, order
 
 
-def prepare_run(run_dir: Path, settings: dict, dem: np.ndarray | None = None) -> Path:
+def prepare_run(run_dir: Path, settings: dict, dem: np.ndarray | None = None, *, design=None) -> Path:
+    if run_dir.exists():
+        raise FileExistsError(f"Run already exists: {run_dir}")
+    run_dir.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=run_dir.parent) as temp:
+        staging = Path(temp) / "prepared"
+        _write_run(staging, settings, dem, design)
+        staging.rename(run_dir)
+    return run_dir / "model.xml"
+
+
+def _write_run(run_dir, settings, dem, design):
     """Write an isolated, reproducible run folder. Never overwrite an old run."""
     custom_dem = dem is not None
     config = {**DEFAULTS, **settings}
@@ -89,14 +101,14 @@ def prepare_run(run_dir: Path, settings: dict, dem: np.ndarray | None = None) ->
 
     section("grid", {"demfile": "dem.csv", "resfactor": 1, "boundary": "fixed"})
     section("time", {"start": 0, "end": duration, "display": display, "meshout": 1})
-    section("strata", {"stratdx": float(xs[1] - xs[0]), "laytime": layer, "poro0": 0.52, "poroC": 0.47})
+    section("strata", {"stratdx": float(xs[1] - xs[0]), "laytime": layer, "poro0": config.get("initial_porosity", 0.52), "poroC": config.get("compaction_per_km", 0.47)})
     section("sea", {"position": config["sea_level_m"]})
     rain = ET.SubElement(root, "precipitation")
     ET.SubElement(rain, "climates").text = "1"
     event = ET.SubElement(rain, "rain")
     for key, value in {"rstart": 0, "rend": duration, "rval": config["rainfall_m_year"]}.items():
         ET.SubElement(event, key).text = str(value)
-    if config["subsidence_m_year"]:
+    if design is None and config["subsidence_m_year"]:
         np.savetxt(run_dir / "tectonics.csv", np.full(len(dem), -config["subsidence_m_year"] * duration))
         tectonic = ET.SubElement(root, "tectonic")
         ET.SubElement(tectonic, "events").text = "1"
@@ -105,12 +117,16 @@ def prepare_run(run_dir: Path, settings: dict, dem: np.ndarray | None = None) ->
             ET.SubElement(event, key).text = str(value)
     section("sp_law", {"dep": 1, "m": 0.5, "n": 1.0, "erodibility": config["erodibility"]})
     section("creep", {"caerial": config["aerial_diffusion"], "cmarine": config["marine_diffusion"]})
+    if design is not None:
+        from badlands_design import add_forcing
+        add_forcing(root, run_dir, dem[order], duration, layer, design)
+        config["model_builder"] = design["metadata"]
     ET.SubElement(root, "outfolder").text = "output"
     ET.indent(root)
     xml = run_dir / "model.xml"
     ET.ElementTree(root).write(xml, encoding="utf-8", xml_declaration=True)
     shutil.copyfile(Path(__file__).with_name("run_badlands_model.py"), run_dir / "run_model.py")
-    config.update({"dem_source": "uploaded" if custom_dem else "generated"})
+    config.update({"dem_source": design["metadata"]["dem_source"] if design else ("uploaded" if custom_dem else "generated")})
     # Provenance records the actual grid, including custom DEM dimensions.
     config.update({"dem_nodes_x": len(xs), "dem_nodes_y": len(ys), "dem_sha256": hashlib.sha256((run_dir / "dem.csv").read_bytes()).hexdigest()})
     (run_dir / "settings.json").write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")

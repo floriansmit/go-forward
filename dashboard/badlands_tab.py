@@ -8,10 +8,8 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
-import numpy as np
 import streamlit as st
 from badlands_fsm import (
-    DEFAULTS,
     export_grdecl,
     install_export,
     prepare_run,
@@ -109,48 +107,26 @@ def render_badlands_tab(project_dir, source_dir, root, load_dataframe, visualize
             external = {"backend": "wsl" if mode == "External WSL" else "python", "python": python, "distribution": distro}
         allow_repair = st.checkbox("Allow managed runtime repair downloads", key=key + "repair") if installed else False
 
+    from badlands_builder import model_builder
+    try:
+        run_name, cfg, dem, design, options = model_builder(key, lambda: export_controls(source_dir, key))
+        valid = True
+    except (ValueError, TypeError, OSError) as exc:
+        st.error(str(exc))
+        valid = False
     with st.form(key + "setup", border=False):
-        left, right = st.columns([0.5, 0.5])
-        cfg = {}
-        with left:
-            st.markdown("**New model setup**")
-            run_name = st.text_input("Run name", value="badlands_fsm", key=key + "name")
-            dem_upload = st.file_uploader("Initial DEM (optional, headerless X Y elevation in metres)", type=["csv", "txt", "xyz"], key=key + "dem")
-            cols = st.columns(2)
-            for column, field, label in ((cols[0], "nx", "DEM nodes X"), (cols[1], "ny", "DEM nodes Y")):
-                cfg[field] = column.number_input(label, min_value=3, max_value=1000, value=DEFAULTS[field], step=1, key=key + field)
-            cfg["spacing_m"] = st.number_input("Node spacing (m)", min_value=1.0, value=DEFAULTS["spacing_m"], key=key + "spacing")
-            with st.expander("Initial topography"):
-                for field, label in (("origin_x", "Origin X (m)"), ("origin_y", "Origin Y (m)"),
-                                     ("upstream_elevation_m", "Upstream elevation (m)"), ("basin_elevation_m", "Basin elevation (m)"),
-                                     ("roughness_m", "Initial roughness (m)")):
-                    cfg[field] = st.number_input(label, value=float(DEFAULTS[field]), key=key + field)
-                cfg["seed"] = st.number_input("Random seed", min_value=0, value=42, key=key + "seed")
-            with st.expander("Time and forcing", expanded=True):
-                for field, label in (("duration_years", "Duration (years)"), ("output_interval_years", "Output interval (years)"),
-                                     ("layer_interval_years", "Layer interval (years)"), ("rainfall_m_year", "Rainfall (m/year)"),
-                                     ("sea_level_m", "Sea level elevation (m)"), ("subsidence_m_year", "Subsidence rate (m/year, positive down)")):
-                    cfg[field] = st.number_input(label, value=float(DEFAULTS[field]), format="%.6g", key=key + field)
-            with st.expander("Surface processes"):
-                for field, label in (("erodibility", "Stream-power erodibility"), ("aerial_diffusion", "Aerial diffusion (m²/year)"),
-                                     ("marine_diffusion", "Marine diffusion (m²/year)")):
-                    cfg[field] = st.number_input(label, min_value=0.0, value=DEFAULTS[field], format="%.6g", key=key + field)
-        with right:
-            st.markdown("**GRDECL output**")
-            options = export_controls(source_dir, key)
         consent = st.checkbox("Allow the one-time solver download and managed Linux installation (internet and several GB of disk space required)", key=key + "consent") if not installed and external is None else False
-        execute = st.form_submit_button("Run simulation", icon=":material/play_arrow:", type="primary", disabled=busy)
-        prepare = st.form_submit_button("Prepare run", icon=":material/save:", disabled=busy)
+        execute = st.form_submit_button("Run simulation", icon=":material/play_arrow:", type="primary", disabled=busy or not valid)
+        prepare = st.form_submit_button("Prepare run", icon=":material/save:", disabled=busy or not valid)
     if execute or prepare:
         try:
             if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,79}", run_name):
                 raise ValueError("Run name must start with a letter/number and contain only letters, numbers, underscores or hyphens.")
             if execute and external is None and not installed and not consent:
                 raise ValueError("Approve the one-time solver setup checkbox before starting the first simulation.")
-            dem = np.loadtxt(dem_upload) if dem_upload is not None else None
             stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S_%fZ")
             run = runs_root / f"{run_name}_{stamp}"
-            prepare_run(run, cfg, dem)
+            prepare_run(run, cfg, dem, design=design)
             (run / "export_settings.json").write_text(json.dumps({"filename": run_name + ".grdecl", **options}, indent=2), encoding="utf-8")
             st.session_state[key + "run"] = str(run)
             if execute:
@@ -191,6 +167,15 @@ def render_badlands_tab(project_dir, source_dir, root, load_dataframe, visualize
                 export_grdecl(source, run / "grdecl" / filename, **manual_options)
                 st.rerun()
             except (OSError, ValueError, ImportError) as exc:
+                st.error(str(exc))
+    with st.expander("Compare model with seismic and wells"):
+        if source is None or not source.is_file():
+            st.caption("Select a regular stratigraphy snapshot above to compare observations.")
+        elif st.checkbox("Open result comparison", key=key+"compare"):
+            from badlands_comparison import compare_snapshot
+            try:
+                compare_snapshot(source, key+str(source), saved_options)
+            except (OSError, ValueError, KeyError) as exc:
                 st.error(str(exc))
     exports = sorted((run / "grdecl").glob("*.grdecl"))
     if exports:

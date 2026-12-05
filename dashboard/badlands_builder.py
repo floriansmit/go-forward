@@ -1,0 +1,521 @@
+"""DionisosFlow-style clastic setup using Badlands model inputs."""
+
+import numpy as np
+import pandas as pd
+import plotly.graph_objects as go
+import streamlit as st
+from badlands_design import composite_curve, local_curves, read_numbers, surface
+from badlands_fsm import DEFAULTS, regular_grid
+
+
+def edit_rows(label, columns, rows, key):
+    st.markdown(f"**{label}**")
+    frame = pd.DataFrame(rows, columns=columns)
+    for column in columns:
+        frame[column] = frame[column].astype(
+            "str" if column in {"name", "map_file", "class"} else "float64"
+        )
+    return (
+        st.data_editor(
+            frame, key=key, num_rows="dynamic", hide_index=True, width="stretch"
+        )
+        .dropna(how="all")
+        .to_dict("records")
+    )
+
+
+def map_view(x, y, z, title, unit, key):
+    xs, ys = np.unique(x), np.unique(y)
+    values = z.reshape(len(ys), len(xs))
+    # Limit only the display resolution.
+    ix = np.unique(np.linspace(0, len(xs) - 1, min(160, len(xs)), dtype=int))
+    iy = np.unique(np.linspace(0, len(ys) - 1, min(160, len(ys)), dtype=int))
+    mode = st.radio(
+        "Map display",
+        ["Contours", "3D surface", "Easting section"],
+        horizontal=True,
+        key=key + "mode",
+    )
+    if mode == "Easting section":
+        row = (
+            st.slider("Northing row", 1, len(ys), (len(ys) + 1) // 2, key=key + "row")
+            - 1
+        )
+        fig = go.Figure(go.Scatter(x=xs, y=values[row], mode="lines"))
+        fig.update_yaxes(title=unit)
+        fig.update_xaxes(title="Easting (m)")
+    else:
+        draw = go.Contour if mode == "Contours" else go.Surface
+        fig = go.Figure(
+            draw(
+                x=xs[ix],
+                y=ys[iy],
+                z=values[np.ix_(iy, ix)],
+                colorscale="Earth",
+                colorbar={"title": unit},
+            )
+        )
+        fig.update_layout(
+            xaxis_title="Easting (m)",
+            yaxis_title="Northing (m)",
+            yaxis_scaleanchor="x",
+            scene={
+                "xaxis_title": "Easting (m)",
+                "yaxis_title": "Northing (m)",
+                "zaxis_title": unit,
+            },
+        )
+    fig.update_layout(title=title, height=365, margin=dict(t=45, l=10, r=10, b=10))
+    st.plotly_chart(fig, key=key + "plot")
+
+
+def model_builder(key, output_editor):
+    (
+        domain,
+        sediments,
+        structure,
+        eustasy,
+        supply,
+        processes,
+        waves,
+        climate,
+        simulation,
+        output,
+    ) = st.tabs(
+        [
+            "Model domain",
+            "Sediment classes",
+            "Structural evolution",
+            "Eustasy & cyclicity",
+            "Sediment supply",
+            "Transport processes",
+            "Waves impact",
+            "Climate",
+            "Simulation parameters",
+            "Output properties",
+        ]
+    )
+    cfg = DEFAULTS.copy()
+
+    def number(field, label, parent=st, **kwargs):
+        cfg[field] = parent.number_input(
+            label, value=DEFAULTS[field], key=key + field, **kwargs
+        )
+        return cfg[field]
+
+    with domain:
+        run_name = st.text_input("Run name", "badlands_fsm", key=key + "name")
+        cols = st.columns(3)
+        for col, field in zip(cols, ["nx", "ny"]):
+            number(
+                field,
+                f"DEM nodes {field[-1].upper()}",
+                col,
+                min_value=3,
+                max_value=1000,
+            )
+        number("spacing_m", "Node spacing (m)", cols[2], min_value=1.0)
+        number("origin_x", "Origin easting (m)", cols[0])
+        number("origin_y", "Origin northing (m)", cols[1])
+        start = cols[0].number_input(
+            "Oldest age (Ma)",
+            value=0.1,
+            min_value=0.0,
+            format="%.6f",
+            key=key + "start",
+        )
+        end = cols[1].number_input(
+            "Youngest age (Ma)",
+            value=0.0,
+            min_value=0.0,
+            format="%.6f",
+            key=key + "end",
+        )
+        duration = cfg["duration_years"] = round((start - end) * 1e6, 8)
+        if duration <= 0:
+            raise ValueError("Oldest age must precede youngest age.")
+    with simulation:
+        cols = st.columns(2)
+        number(
+            "output_interval_years",
+            "Output interval (years)",
+            cols[0],
+            min_value=0.000001,
+        )
+        number(
+            "layer_interval_years",
+            "Layer interval (years)",
+            cols[1],
+            min_value=0.000001,
+        )
+    with sediments:
+        tracking = st.checkbox(
+            "Track sediment classes through erosion and deposition", key=key + "track"
+        )
+        classes = []
+        active = 1.0
+        if tracking:
+            st.caption(
+                "Order substrate layers from top to bottom. Badlands tracks each rock type by erodibility. Density converts river mass to volume; grain size documents the class."
+            )
+            classes = edit_rows(
+                "Substratum layers",
+                ["name", "grain_mm", "erodibility", "thickness_m", "density_kg_m3"],
+                [["Sand", 0.25, 1e-6, 5.0, 2650.0], ["Mud", 0.01, 5e-7, 30.0, 2600.0]],
+                key + "classes",
+            )
+            active = st.number_input(
+                "Active layer thickness (m)",
+                min_value=0.001,
+                value=1.0,
+                key=key + "active",
+            )
+    with structure:
+        st.markdown("**Initial bathymetry and topography**")
+        dem_file = st.file_uploader(
+            "Initial surface (X, Y, elevation in metres; positive up)",
+            type=["csv", "xyz", "txt"],
+            key=key + "dem",
+        )
+        if dem_file:
+            dem = read_numbers(dem_file.getvalue(), 3)
+            xs, ys, order = regular_grid(dem)
+            dem = dem[order]
+            x, y, z = dem.T
+        else:
+            xs = cfg["origin_x"] + np.arange(cfg["nx"]) * cfg["spacing_m"]
+            ys = cfg["origin_y"] + np.arange(cfg["ny"]) * cfg["spacing_m"]
+            x, y = (a.ravel() for a in np.meshgrid(xs, ys))
+            cols = st.columns(4)
+            corners = [
+                col.number_input(f"{name} elevation (m)", value=v, key=key + name)
+                for col, name, v in zip(
+                    cols, ["SW", "SE", "NW", "NE"], [250.0, 250.0, -150.0, -150.0]
+                )
+            ]
+            rough = number("roughness_m", "Initial roughness (m)", min_value=0.0)
+            z = surface(x, y, *corners) + np.random.default_rng(cfg["seed"]).normal(
+                0, rough, len(x)
+            )
+        st.caption(
+            "Add local highs or depressions with a Gaussian radius in metres. Elevation is positive upward."
+        )
+        edits = edit_rows(
+            "Surface adjustments",
+            ["x_m", "y_m", "radius_m", "height_m"],
+            [],
+            key + "edits",
+        )
+        z = z.copy()
+        for e in edits:
+            if not np.isfinite(list(e.values())).all() or e["radius_m"] <= 0:
+                raise ValueError(
+                    "Surface adjustments need finite coordinates, height and a positive radius."
+                )
+            z += e["height_m"] * np.exp(
+                -((x - e["x_m"]) ** 2 + (y - e["y_m"]) ** 2) / (2 * e["radius_m"] ** 2)
+            )
+        dem = np.column_stack((x, y, z))
+        domain.caption(
+            f"Active footprint: {len(xs)} × {len(ys)} nodes, "
+            f"E {xs[0]:g}–{xs[-1]:g} m, N {ys[0]:g}–{ys[-1]:g} m. "
+            f"Simulation duration: {duration:g} years."
+        )
+        map_view(x, y, z, f"Initial surface at {start:g} Ma", "m", key + "bath")
+        st.markdown("**Subsidence history**")
+        st.caption(
+            "Enter positive-down corner rates in m/Myr or reference an uploaded XYZ rate map by filename. Uncovered intervals have zero displacement."
+        )
+        uploads = st.file_uploader(
+            "Subsidence rate maps (X, Y, m/Myr)",
+            accept_multiple_files=True,
+            type=["csv", "xyz", "txt"],
+            key=key + "maps",
+        )
+        maps = {f.name: f for f in uploads}
+        cols = ["older_Ma", "younger_Ma", "SW", "SE", "NW", "NE", "map_file"]
+        history = edit_rows(
+            "Structural intervals",
+            cols,
+            [[start, end, 500.0, 500.0, 500.0, 500.0, ""]],
+            key + "history",
+        )
+        events = []
+        for row in history:
+            t0, t1 = [round((start - row[c]) * 1e6, 8) for c in cols[:2]]
+            name = row["map_file"]
+            if pd.notna(name) and str(name).strip():
+                if name not in maps:
+                    raise ValueError(f"Upload the subsidence map {name}.")
+                a = read_numbers(maps[name].getvalue(), 3)
+                _, _, order = regular_grid(a)
+                if a.shape != dem.shape or not np.allclose(
+                    a[order, :2], dem[:, :2], rtol=0, atol=1e-6
+                ):
+                    raise ValueError(f"{name} must match the initial surface XY nodes.")
+                rates = a[order, 2]
+            else:
+                rates = surface(x, y, *(row[c] for c in cols[2:6]))
+            events.append(dict(start_yr=t0, end_yr=t1, rate=rates / 1e6))
+        if events:
+            timeline = go.Figure()
+            timeline.add_scatter(
+                x=[start],
+                y=["Initial surface"],
+                mode="markers",
+                marker=dict(size=12),
+                showlegend=False,
+            )
+            for i, row in enumerate(history, 1):
+                timeline.add_scatter(
+                    x=[row["older_Ma"], row["younger_Ma"]],
+                    y=["Subsidence"] * 2,
+                    mode="lines+markers",
+                    line=dict(width=7),
+                    name=f"Interval {i}",
+                )
+            timeline.update_layout(
+                title="Structural events",
+                xaxis_title="Age (Ma)",
+                xaxis_autorange="reversed",
+                height=205,
+                margin=dict(t=40, b=35),
+                showlegend=False,
+            )
+            st.plotly_chart(timeline, key=key + "timeline")
+            sel = st.selectbox(
+                "Structural interval",
+                range(len(events)),
+                format_func=lambda i: (
+                    f"{history[i]['older_Ma']:g} → {history[i]['younger_Ma']:g} Ma"
+                ),
+                key=key + "event",
+            )
+            e = events[sel]
+            kind = st.radio(
+                "Structural map",
+                ["Interval subsidence", "Evolved basement elevation"],
+                horizontal=True,
+                key=key + "mapkind",
+            )
+            displacement = e["rate"] * (e["end_yr"] - e["start_yr"])
+            if kind == "Interval subsidence":
+                values, title = displacement, "Interval subsidence (+ down)"
+            else:
+                values = z.copy()
+                for event in events:
+                    years = max(
+                        0.0, min(e["end_yr"], event["end_yr"]) - event["start_yr"]
+                    )
+                    values -= event["rate"] * years
+                title = f"Tectonic-only basement at {history[sel]['younger_Ma']:g} Ma (+ up)"
+            map_view(x, y, values, title, "m", key + "disp")
+    with eustasy:
+        sources = local_curves()
+        choice = st.selectbox(
+            "Reference curve",
+            [
+                "Constant",
+                "User-defined table",
+                "Import Haq / Miller / other curve",
+                *sources,
+            ],
+            key=key + "ref",
+        )
+        reference = None
+        provenance = choice
+        if choice in sources:
+            path = sources[choice]
+            reference = (
+                np.loadtxt(path).reshape(-1, 2)
+                if path.name.startswith(("stHaq", "ltHaq"))
+                else read_numbers(path.read_bytes(), 2)
+            )
+            if path.name == "stHaq2014.txt":
+                # Some digitised steps have two elevations at the same age.
+                # Preserve the last listed value at each tie before interpolation.
+                _, idx = np.unique(reference[::-1, 0], return_index=True)
+                reference = reference[::-1][idx]
+                st.caption(
+                    "At repeated ages in this digitisation the last listed elevation is used."
+                )
+            provenance = path.name
+        elif choice.startswith("Import"):
+            f = st.file_uploader(
+                "Reference ages (Ma) and sea level (m)",
+                type=["txt", "csv"],
+                key=key + "refcsv",
+            )
+            if f is None:
+                raise ValueError(
+                    "Upload an age and sea-level table for the selected reference."
+                )
+            reference = read_numbers(f.getvalue(), 2)
+            provenance = f.name
+        elif choice == "User-defined table":
+            table = edit_rows(
+                "Sea-level tie points",
+                ["age_Ma", "level_m"],
+                [[start, 0.0], [end, 0.0]],
+                key + "ties",
+            )
+            reference = np.array(
+                [[r["age_Ma"], r["level_m"]] for r in table], dtype=float
+            ).reshape(-1, 2)
+        offset = number("sea_level_m", "Sea-level offset (m)")
+        cycles = edit_rows(
+            "Superimposed cycles",
+            ["period_yr", "amplitude_m", "phase_deg"],
+            [],
+            key + "cycles",
+        )
+        curve, base = composite_curve(start, duration, offset, reference, cycles)
+        fig = go.Figure()
+        for name, levels in [("Reference + offset", base), ("Composite", curve[:, 1])]:
+            fig.add_scatter(
+                x=start - curve[:, 0] / 1e6, y=levels, name=name, mode="lines"
+            )
+        fig.update_layout(
+            xaxis_title="Age (Ma)",
+            xaxis_autorange="reversed",
+            yaxis_title="Sea level (m)",
+        )
+        st.plotly_chart(fig, key=key + "seaplot")
+    with supply:
+        st.caption(
+            "Define one inlet per class and interval. Co-located entries add their sediment and water fluxes."
+        )
+        rows = []
+        if tracking:
+            rows = edit_rows(
+                "River inputs",
+                [
+                    "class",
+                    "start_yr",
+                    "end_yr",
+                    "x_m",
+                    "y_m",
+                    "water_m3_yr",
+                    "load_Mt_yr",
+                ],
+                [],
+                key + "rivers",
+            )
+            if rows:
+                frame = pd.DataFrame(rows)
+                fig = go.Figure(
+                    go.Scatter(
+                        x=frame.x_m,
+                        y=frame.y_m,
+                        text=frame["class"],
+                        mode="markers+text",
+                    )
+                )
+                fig.update_layout(
+                    title="Sediment inlets",
+                    xaxis=dict(title="Easting (m)", range=[xs.min(), xs.max()]),
+                    yaxis=dict(
+                        title="Northing (m)",
+                        range=[ys.min(), ys.max()],
+                        scaleanchor="x",
+                    ),
+                )
+                st.plotly_chart(fig, key=key + "inlets")
+        else:
+            st.info(
+                "Enable sediment-class tracking to assign river sediment loads to classes."
+            )
+    with climate:
+        seasonal = st.checkbox("Define rainfall by interval", key=key + "variable_rain")
+        rain = []
+        if seasonal:
+            rain = edit_rows(
+                "Rainfall intervals",
+                ["start_yr", "end_yr", "rain_m_yr"],
+                [[0.0, duration, 1.0]],
+                key + "rains",
+            )
+            if not rain:
+                raise ValueError("Add at least one rainfall interval.")
+        else:
+            number("rainfall_m_year", "Rainfall (m/year)", min_value=0.0)
+    with waves:
+        wave_settings = None
+        if st.checkbox(
+            "Enable wave-driven sediment redistribution", key=key + "usewaves"
+        ):
+            a, b = st.columns(2)
+            step = a.number_input(
+                "Wave update interval (yr)",
+                value=float(cfg["output_interval_years"]),
+                min_value=0.001,
+                key=key + "twave",
+            )
+            size = b.number_input(
+                "Wave grid spacing (m)",
+                value=float(xs[1] - xs[0]),
+                min_value=1.0,
+                key=key + "wres",
+            )
+            d50 = a.number_input(
+                "Wave sediment D50 (mm)", value=0.1, min_value=0.001, key=key + "wd50"
+            )
+            base = b.number_input(
+                "Wave base depth (m)", value=20.0, min_value=0.1, key=key + "wbase"
+            )
+            wave_events = edit_rows(
+                "Wave climates",
+                ["start_yr", "end_yr", "height_m", "direction_deg"],
+                [[0.0, duration, 1.0, 90.0]],
+                key + "waveevents",
+            )
+            wave_settings = dict(
+                interval=step, spacing=size, d50_mm=d50, base_m=base, events=wave_events
+            )
+    with output:
+        options = output_editor()
+        cfg["initial_porosity"] = st.number_input(
+            "Surface porosity (fraction)",
+            value=0.52,
+            min_value=0.001,
+            max_value=0.999,
+            key=key + "poro0",
+        )
+        cfg["compaction_per_km"] = st.number_input(
+            "Athy compaction coefficient (1/km)",
+            value=0.47,
+            min_value=0.001,
+            key=key + "poroC",
+        )
+    with processes:
+        for field, label in [
+            ("erodibility", "Bulk stream-power erodibility"),
+            ("aerial_diffusion", "Aerial diffusion (m²/year)"),
+            ("marine_diffusion", "Marine diffusion (m²/year)"),
+        ]:
+            number(field, label, min_value=0.0, format="%.6g")
+    metadata = dict(
+        start_Ma=start,
+        end_Ma=end,
+        reference=provenance,
+        cycles=cycles,
+        dem_source=dem_file.name if dem_file else "generated",
+        surface_edits=edits,
+        structural_intervals=history,
+        classes=classes,
+        sources=rows,
+        active_layer_m=active,
+        rainfall_history=rain,
+        wave_settings=wave_settings,
+    )
+    design = dict(
+        metadata=metadata,
+        events=events,
+        curve=curve,
+        classes=classes,
+        sources=rows,
+        active_m=active,
+        rainfall=rain,
+        waves=wave_settings,
+    )
+    return run_name, cfg, dem, design, options

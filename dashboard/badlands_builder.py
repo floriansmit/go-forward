@@ -4,7 +4,15 @@ import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
-from badlands_design import composite_curve, local_curves, read_numbers, surface
+from badlands_design import (
+    bundled_curves,
+    composite_curve,
+    load_reference,
+    local_curves,
+    read_numbers,
+    surface,
+)
+from badlands_map_editor import map_editor
 from badlands_fsm import DEFAULTS, regular_grid
 
 
@@ -215,6 +223,9 @@ def model_builder(key, output_editor):
             z += e["height_m"] * np.exp(
                 -((x - e["x_m"]) ** 2 + (y - e["y_m"]) ** 2) / (2 * e["radius_m"] ** 2)
             )
+        z, bath_edits = map_editor(
+            z, xs, ys, key + "bathdrawing", "Edit initial surface on map", "m"
+        )
         dem = np.column_stack((x, y, z))
         domain.caption(
             f"Active footprint: {len(xs)} × {len(ys)} nodes, "
@@ -241,7 +252,18 @@ def model_builder(key, output_editor):
             key + "history",
         )
         events = []
-        for row in history:
+        interval_drawings = []
+        sel = None
+        if history:
+            sel = st.selectbox(
+                "Structural interval",
+                range(len(history)),
+                format_func=lambda i: (
+                    f"{history[i]['older_Ma']:g} → {history[i]['younger_Ma']:g} Ma"
+                ),
+                key=key + "event",
+            )
+        for index, row in enumerate(history):
             t0, t1 = [round((start - row[c]) * 1e6, 8) for c in cols[:2]]
             name = row["map_file"]
             if pd.notna(name) and str(name).strip():
@@ -256,6 +278,16 @@ def model_builder(key, output_editor):
                 rates = a[order, 2]
             else:
                 rates = surface(x, y, *(row[c] for c in cols[2:6]))
+            rates, drawings = map_editor(
+                rates,
+                xs,
+                ys,
+                f"{key}tectonic:{t0}:{t1}",
+                "Edit interval subsidence rate on map",
+                "m/Myr",
+                visible=index == sel,
+            )
+            interval_drawings.append(drawings)
             events.append(dict(start_yr=t0, end_yr=t1, rate=rates / 1e6))
         if events:
             timeline = go.Figure()
@@ -283,14 +315,6 @@ def model_builder(key, output_editor):
                 showlegend=False,
             )
             st.plotly_chart(timeline, key=key + "timeline")
-            sel = st.selectbox(
-                "Structural interval",
-                range(len(events)),
-                format_func=lambda i: (
-                    f"{history[i]['older_Ma']:g} → {history[i]['younger_Ma']:g} Ma"
-                ),
-                key=key + "event",
-            )
             e = events[sel]
             kind = st.radio(
                 "Structural map",
@@ -311,7 +335,10 @@ def model_builder(key, output_editor):
                 title = f"Tectonic-only basement at {history[sel]['younger_Ma']:g} Ma (+ up)"
             map_view(x, y, values, title, "m", key + "disp")
     with eustasy:
-        sources = local_curves()
+        sources = {
+            **bundled_curves(),
+            **{f"OpenFlow · {name}": path for name, path in local_curves().items()},
+        }
         choice = st.selectbox(
             "Reference curve",
             [
@@ -326,19 +353,10 @@ def model_builder(key, output_editor):
         provenance = choice
         if choice in sources:
             path = sources[choice]
-            reference = (
-                np.loadtxt(path).reshape(-1, 2)
-                if path.name.startswith(("stHaq", "ltHaq"))
-                else read_numbers(path.read_bytes(), 2)
+            reference = load_reference(path)
+            st.caption(
+                f"{choice} · {reference[0, 0]:g}–{reference[-1, 0]:g} Ma · sea level in metres"
             )
-            if path.name == "stHaq2014.txt":
-                # Some digitised steps have two elevations at the same age.
-                # Preserve the last listed value at each tie before interpolation.
-                _, idx = np.unique(reference[::-1, 0], return_index=True)
-                reference = reference[::-1][idx]
-                st.caption(
-                    "At repeated ages in this digitisation the last listed elevation is used."
-                )
             provenance = path.name
         elif choice.startswith("Import"):
             f = st.file_uploader(
@@ -501,6 +519,8 @@ def model_builder(key, output_editor):
         cycles=cycles,
         dem_source=dem_file.name if dem_file else "generated",
         surface_edits=edits,
+        bathymetry_map_edits=bath_edits,
+        subsidence_map_edits=interval_drawings,
         structural_intervals=history,
         classes=classes,
         sources=rows,

@@ -6,7 +6,7 @@ from PyInstaller.utils.hooks import collect_all, copy_metadata
 root = Path(SPECPATH).parent
 datas = []
 binaries = []
-hiddenimports = ["tkinter", "tkinter.ttk", "tkinter.messagebox"]
+hiddenimports = ["PIL.ImageDraw", "tkinter", "tkinter.ttk", "tkinter.messagebox"]
 for package in ("streamlit", "plotly", "pandas", "numpy", "scipy", "h5py", "lasio"):
     package_data, package_binaries, package_imports = collect_all(
         package, include_py_files=False,

@@ -94,7 +94,7 @@ produces (N-1) x (M-1) GRDECL columns, not N x M cells.
 | Model domain | Set the projected origin, equal XY spacing, node counts, oldest and youngest ages in Ma, for the simulation. An uploaded DEM supplies its own XY domain. |
 | Sediment classes | Optionally enable native Badlands rock tracking. Define substrate layers from top to bottom, initial thickness, erodibility, density and active-layer thickness. Grain diameter documents each class. The regular GRDECL export still classifies environmental facies from depositional elevation. |
 | Structural evolution | Create a four-corner initial elevation surface, add local highs or depressions, or import an XYZ grid. Enter successive tectonic intervals with four corner rates or upload a separate rate grid per interval. Inspect contours, 3D surfaces, easting sections and the age timeline. Rates are positive down in m/Myr. Badlands receives signed cumulative vertical displacement in metres for each interval. |
-| Eustasy & cyclicity | Choose a constant, edit age/elevation tie points, or import a two-column curve. On a Windows workstation with OpenFlow installed in the standard location the editor also lists the locally installed Haq and Miller/Sahagian tables. Select a covered age interval, add an offset and optional sinusoidal cycles with period in years, amplitude in metres and phase in degrees. The composite plotted in the editor is written to the run. |
+| Eustasy & cyclicity | Select a bundled Haq 1987, Haq 2024 hybrid, Miller 2005/Sahagian or Miller 2024 reference offline. Both Haq families include long-term versions. You can also choose a constant, edit age/elevation tie points, or import a two-column curve. On a Windows workstation with OpenFlow installed in the standard location the editor also lists the locally installed Haq and Miller/Sahagian tables. Select a covered age interval, add an offset and optional sinusoidal cycles with period in years, amplitude in metres and phase in degrees. The composite plotted in the editor is written to the run. |
 | Sediment supply | Supply tracked classes at projected XY inlets over elapsed-year intervals. Assign annual water discharge in m³/yr and sediment load in Mt/yr. Use coincident rows to mix classes and apportion the total water discharge across those rows. |
 | Transport processes | Set stream-power erodibility and aerial and marine hillslope diffusion. |
 | Waves impact | Enable Badlands wave-driven redistribution. Set wave-grid spacing, median grain diameter, update interval, wave base and a sequence of wave heights and directions. |
@@ -103,6 +103,14 @@ produces (N-1) x (M-1) GRDECL columns, not N x M cells.
 | Output properties | Set initial porosity and compaction, the GRDECL depth datum, minimum active thickness and environmental facies mapping. |
 
 The editor follows the clastic workflow documented in the DionisosFlow 2026 XES tutorial. Its controls generate [Badlands XML](https://badlands.readthedocs.io/en/latest/xml.html). The run directory contains the DEM, displacement maps, sea-level time series, any substrate maps and the saved settings. Reference curve files from the local OpenFlow installation are read on demand.
+
+### Drawing structural maps
+
+In **Structural evolution**, enable **Edit initial surface on map** or choose a structural interval and enable **Edit interval subsidence rate on map**. Bathymetry uses elevation in metres (positive up); interval maps use m/Myr (positive down).
+
+Drag with **Brush set** or **Brush offset**. Set a value and radius in metres, then choose **Apply to map**. For **Polygon fill**, click successive vertices. For **Interpolate picks**, enter a value before each click; applying builds a surface from the nearest eight control points using inverse-square distance weighting. **Smooth** uses a Gaussian with the specified radius as its standard deviation. Offset, scale and upper/lower bounds operate across the whole grid.
+
+Review applied operations and use **Undo** or **Redo** while editing. The canvas previews up to 160 nodes along each axis. Edits and downloaded XYZ grids use the full model resolution. Preparing a run saves the resulting grids and the operation history in its settings.
 
 ### Comparing seismic and well observations
 

@@ -30,6 +30,33 @@ def read_numbers(contents, columns):
     return data
 
 
+BUNDLED_CURVES = {
+    "Haq 1987": "Haq87_SealevelCurve.dat",
+    "Haq 1987 · long-term": "Haq87_SealevelCurve_Longterm.dat",
+    "Haq 2024 hybrid": "Haq2024_Hybrid_SealevelCurve.dat",
+    "Haq 2024 hybrid · long-term": "Haq2024_Hybrid_SealevelCurve_Longterm.dat",
+    "Miller 2005 / Sahagian": "Miller2005_Sahagian.csv",
+    "Miller 2024": "Miller2024_SealevelCurve.dat",
+}
+
+
+def bundled_curves():
+    directory = Path(__file__).resolve().parents[1] / "dashboard/data/sea_level"
+    return {label: directory / file for label, file in BUNDLED_CURVES.items()}
+
+
+def load_reference(path):
+    if path.suffix == ".dat":
+        data = np.loadtxt(path, comments=(">", "#"))
+    elif path.name.startswith(("ltHaq", "stHaq")):
+        data = np.loadtxt(path).reshape(-1, 2)
+    else:
+        data = read_numbers(path.read_bytes(), 2)
+    # Replicate a single-valued interpolation at vertical digitised steps.
+    _, idx = np.unique(data[::-1, 0], return_index=True)
+    return data[::-1][idx]
+
+
 def local_curves():
     root = Path(os.environ.get("ProgramFiles", "C:/Program Files")) / "Beicip"
     result = {}

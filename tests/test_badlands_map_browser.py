@@ -86,7 +86,7 @@ def test_draw_and_prepare_model_in_browser(tmp_path):
             page.get_by_text("Run status", exact=True).wait_for(timeout=30000)
             run = next((project / "FSM pyBadlands" / "runs").glob("badlands_fsm_*"))
             assert np.loadtxt(run / "dem.csv")[:, 2].max() == pytest.approx(1234)
-            np.testing.assert_allclose(np.loadtxt(run / "displacement_1.csv"), -200.0)
+            np.testing.assert_allclose(np.loadtxt(run / "displacement_1.csv"), -10000.0)
         finally:
             process.terminate()
             process.wait(10)

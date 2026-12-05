@@ -44,6 +44,12 @@ def show_run_progress(run: Path, key: str):
     if previous in ACTIVE_STATUSES and status not in ACTIVE_STATUSES:
         st.rerun(scope="app")
     st.metric("Run status", status)
+    runtime = run / "runtime.json"
+    if status == "completed" and runtime.exists():
+        steps = json.loads(runtime.read_text(encoding="utf-8")).get("transport_steps")
+        if steps:
+            st.caption(f"Simulated {steps['total_years']:,g} years in {steps['count']:,} transport steps. "
+                       f"Longest step {steps['longest_years']:,g} years.")
     if state.get("stage"):
         st.caption(state["stage"])
     if state.get("error"):

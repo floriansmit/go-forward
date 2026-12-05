@@ -38,6 +38,7 @@ def record_layer_flow(model):
     if strata is None or not flow.spl:
         yield
         return
+    steps = {"count": 0, "total_years": 0.0, "longest_years": 0.0}
     compute, write = flow.compute_sedflux, strata.write_hdf5_stratal
     current = None
     years = 0.0
@@ -58,6 +59,9 @@ def record_layer_flow(model):
             dt = float(result[0])
             if dt <= 0:
                 return result
+            steps["count"] += 1
+            steps["total_years"] += dt
+            steps["longest_years"] = max(steps["longest_years"], dt)
             if current != strata.step:
                 finish_layer()
                 current, years = strata.step, 0.0
@@ -107,6 +111,6 @@ def record_layer_flow(model):
         indices = weights = None
         flow.compute_sedflux, strata.write_hdf5_stratal = collect, snapshot
         try:
-            yield
+            yield steps
         finally:
             flow.compute_sedflux, strata.write_hdf5_stratal = compute, write

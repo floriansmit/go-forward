@@ -182,6 +182,7 @@ def test_age_framework_through_dashboard(dashboard_workspace,stratal_snapshot):
     project=dashboard_workspace("Siliciclastics","siliciclastics")
     key="badlands::Smoke_siliciclastics::"
     app=AppTest.from_file(str(Path(__file__).resolve().parents[1]/"dashboard/streamlit_app.py"),default_timeout=60).run()
+    app.number_input(key=key+"start").set_value(0.1).run()
     app.file_uploader(key=key+"markerfile").upload("ages.csv",b"marker,age_Ma\nM,0.0975").run()
     app.checkbox(key=key+"align").check().run()
     app.checkbox(key=key+"usewaves").check().run()

@@ -354,7 +354,10 @@ def add_forcing(root, folder, dem, duration, layer_interval, design):
         for climate in waves["events"]:
             interval = (climate["start_yr"], climate["end_yr"])
             periods.setdefault(interval, []).append(climate)
-        fields(root.find("time"), {"maxdt": step})
+        # Badlands limits the wave interval to maxdt; write the effective cadence.
+        step = min(step, float(root.findtext("time/maxdt")))
+        root.find("time/maxdt").text = str(step)
+        root.find("time/mindt").text = str(min(step, float(root.findtext("time/mindt"))))
         fields(
             ET.SubElement(root, "waveglobal"),
             {

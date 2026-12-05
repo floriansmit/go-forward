@@ -16,7 +16,7 @@ from badlands_design import (
 from badlands_processes import flexure_controls, resistance_controls
 from badlands_markers import marker_ages
 from badlands_map_editor import map_editor
-from badlands_fsm import DEFAULTS, regular_grid
+from badlands_fsm import DEFAULTS, effective_process_step, regular_grid
 
 
 def edit_rows(label, columns, rows, key):
@@ -173,8 +173,9 @@ def model_builder(key, output_editor):
             "nx": "Number of nodes east–west. The starter model uses 31; domain width is (nodes − 1) × spacing.",
             "ny": "Number of nodes north–south. The starter model uses 31; increase this to extend the domain.",
             "roughness_m": "Standard deviation of the initial surface texture. Zero gives a smooth surface; the starter model uses 2 m.",
-            "output_interval_years": "Years between saved snapshots. The example saves every 10,000 years. Shorter intervals consume more disk space.",
-            "layer_interval_years": "Years represented by one depositional layer. The example uses 5,000 years. Shorter intervals resolve finer stratigraphy.",
+            "output_interval_years": "Years between saved snapshots. The example saves every 100,000 years. Shorter intervals consume more disk space.",
+            "layer_interval_years": "Years represented by one depositional layer. A five-million-year run has 500 layers at 10 kyr, 100 at 50 kyr or 50 at 100 kyr. Shorter intervals resolve finer stratigraphy.",
+            "process_max_step_years": "Longest adaptive transport step. Start at 1,000 years. A smaller cap resolves faster changes and takes longer. Short layers automatically limit the cap to one tenth of a layer.",
             "erodibility": "Stream-power coefficient. A larger value increases incision under the same slope and drainage area. Start with the project's 10⁻⁶ and calibrate to sediment yield.",
             "aerial_diffusion": "Land-surface smoothing by downslope transport. Larger values soften relief faster. The starter model uses 0.01 m²/yr.",
             "marine_diffusion": "Submarine smoothing. Larger values spread deposition farther downslope. The starter model uses 0.1 m²/yr.",
@@ -206,7 +207,8 @@ def model_builder(key, output_editor):
         number("origin_y", "Origin northing (m)", cols[1])
         start = cols[0].number_input(
             "Oldest age (Ma)",
-            value=0.1,
+            value=DEFAULTS["duration_years"] / 1e6,
+            help="The default 5–0 Ma window represents five million years. Enter the geological ages for your formation.",
             min_value=0.0,
             format="%.6f",
             key=key + "start",
@@ -222,19 +224,19 @@ def model_builder(key, output_editor):
         if duration <= 0:
             raise ValueError("Oldest age must precede youngest age.")
     with simulation:
+        preset = st.radio(
+            "Time represented by each depositional layer",
+            ["10 kyr", "50 kyr", "100 kyr", "Custom"], index=1,
+            horizontal=True, key=key + "layer_preset",
+            help="Each layer accumulates deposition and erosion over this interval.",
+        )
+        if preset == "Custom":
+            number("layer_interval_years", "Layer interval (years)", min_value=0.000001)
+        else:
+            cfg["layer_interval_years"] = float(preset.split()[0]) * 1000
         cols = st.columns(2)
-        number(
-            "output_interval_years",
-            "Output interval (years)",
-            cols[0],
-            min_value=0.000001,
-        )
-        number(
-            "layer_interval_years",
-            "Layer interval (years)",
-            cols[1],
-            min_value=0.000001,
-        )
+        number("output_interval_years", "Save a snapshot every (years)", cols[0], min_value=0.000001)
+        number("process_max_step_years", "Maximum transport step (years)", cols[1], min_value=0.000001)
     with framework:
         st.caption(
             "Name dated horizons for correlation to wells. Elapsed time is measured from the oldest model age."
@@ -292,6 +294,16 @@ def model_builder(key, output_editor):
                 ),
                 hide_index=True,
             )
+    process_step = effective_process_step(cfg)
+    with simulation:
+        layer = cfg["layer_interval_years"]
+        display = cfg["output_interval_years"]
+        if np.isclose(duration / display, round(duration / display), rtol=0, atol=1e-8) and np.isclose(display / layer, round(display / layer), rtol=0, atol=1e-8):
+            st.info(f"{duration / 1e6:g} Myr · {round(duration / layer):,} depositional layers · "
+                    f"{round(duration / display):,} snapshot intervals. "
+                    f"Transport advances in adaptive steps of at most {process_step:,g} years.")
+        else:
+            st.warning("Choose a snapshot interval that divides the run duration and contains whole layers.")
     with sediments:
         tracking = st.checkbox(
             "Track sediment classes through erosion and deposition",
@@ -679,9 +691,9 @@ def model_builder(key, output_editor):
             a, b = st.columns(2)
             step = a.number_input(
                 "Wave update interval (yr)",
-                value=float(cfg["output_interval_years"]),
+                value=float(process_step),
                 min_value=0.001,
-                help="Time between wave redistributions. Start at the snapshot interval.",
+                help="Time between wave redistributions. The default follows the maximum transport step.",
                 key=key + "twave",
             )
             size = b.number_input(
@@ -765,7 +777,7 @@ def model_builder(key, output_editor):
             key=key + "poroC",
         )
     with structure:
-        flexure = flexure_controls(key, cfg["output_interval_years"])
+        flexure = flexure_controls(key, process_step)
     with processes:
         for field, label in [
             ("erodibility", "Bulk stream-power erodibility"),

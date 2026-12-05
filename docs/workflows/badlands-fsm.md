@@ -125,8 +125,10 @@ produces (N-1) x (M-1) GRDECL columns, not N x M cells.
 | Transport processes | Set stream-power erodibility and aerial and marine hillslope diffusion. |
 | Waves impact | Enable Badlands wave-driven redistribution. Set wave-grid spacing, median grain diameter, update interval, wave base and directional climates by elapsed time or geological age. Give rows the same interval for a mixture of wave heights and directions, with activity percentages totalling at most 100. Directions are measured counterclockwise from east and indicate where waves come from. |
 | Climate | Set constant rainfall or a series of rainfall rates in m/yr covering the simulation. |
-| Simulation parameters | Set output and depositional-layer intervals, in years. |
+| Simulation parameters | New runs span 5 Myr. Choose 10, 50 (default), or 100 kyr per layer for 500, 100, or 50 layers. Snapshots default to every 100 kyr. Transport advances adaptively with a default ceiling of 1,000 years, reduced when necessary to one tenth of the effective layer interval. |
 | Output properties | Set initial porosity and compaction, the GRDECL depth datum, minimum active thickness and environmental facies mapping. |
+
+![Simulation timing controls for a five-million-year run](../assets/badlands-simulation-timing.png)
 
 The editor follows the clastic workflow documented in the DionisosFlow 2026 XES tutorial. Its controls generate [Badlands XML](https://badlands.readthedocs.io/en/latest/xml.html). The run directory contains the DEM, displacement maps, sea-level time series, any substrate maps and the saved settings. Reference curve files from the local OpenFlow installation are read on demand.
 

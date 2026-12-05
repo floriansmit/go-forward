@@ -38,12 +38,21 @@ def test_prepare_dem_and_xml(tmp_path):
 
 @pytest.mark.parametrize("settings", [
     {"nx": 2}, {"spacing_m": 0}, {"duration_years": -1},
-    {"layer_interval_years": 3000}, {"rainfall_m_year": -1}, {"sea_level_m": float("nan")},
+    {"process_max_step_years": 0}, {"layer_interval_years": 3000}, {"rainfall_m_year": -1}, {"sea_level_m": float("nan")},
 ])
 def test_bad_settings_do_not_create_partial_run(tmp_path, settings):
     with pytest.raises(ValueError):
         prepare_run(tmp_path / "run", settings)
     assert not (tmp_path / "run").exists()
+
+
+@pytest.mark.parametrize(("layer", "count"), [(10_000, 500), (50_000, 100), (100_000, 50)])
+def test_five_myr_timing(tmp_path, layer, count):
+    tree = ET.parse(prepare_run(tmp_path / "run", {"layer_interval_years": layer}))
+    assert float(tree.findtext("time/end")) == 5_000_000
+    assert float(tree.findtext("time/display")) == 100_000
+    assert float(tree.findtext("time/maxdt")) == 1_000
+    assert 5_000_000 / float(tree.findtext("strata/laytime")) == count
 
 
 def test_export_geometry_facies_and_porosity(tmp_path, stratal_snapshot):

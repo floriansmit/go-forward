@@ -22,8 +22,8 @@ DEFAULTS = {
     "origin_x": 0.0, "origin_y": 0.0,
     "upstream_elevation_m": 250.0, "basin_elevation_m": -150.0,
     "roughness_m": 2.0, "seed": 42,
-    "duration_years": 100000.0, "output_interval_years": 10000.0,
-    "layer_interval_years": 5000.0, "rainfall_m_year": 1.0,
+    "duration_years": 5_000_000.0, "output_interval_years": 100_000.0,
+    "process_max_step_years": 1_000.0, "layer_interval_years": 50_000.0, "rainfall_m_year": 1.0,
     "sea_level_m": 0.0, "subsidence_m_year": 0.0005,
     "erodibility": 1e-6, "aerial_diffusion": 0.01, "marine_diffusion": 0.1,
 }
@@ -57,13 +57,18 @@ def prepare_run(run_dir: Path, settings: dict, dem: np.ndarray | None = None, *,
     return run_dir / "model.xml"
 
 
+def effective_process_step(config):
+    """Retain at least ten process steps on short or marker-aligned layers."""
+    return min(config["process_max_step_years"], config["layer_interval_years"] / 10)
+
+
 def _write_run(run_dir, settings, dem, design):
     """Write an isolated, reproducible run folder. Never overwrite an old run."""
     custom_dem = dem is not None
     config = {**DEFAULTS, **settings}
     if not all(isinstance(v, (int, float)) and math.isfinite(v) for v in config.values()):
         raise ValueError("All model parameters must be finite numbers.")
-    for key in ("duration_years", "output_interval_years", "layer_interval_years", "spacing_m"):
+    for key in ("duration_years", "output_interval_years", "layer_interval_years", "process_max_step_years", "spacing_m"):
         if config[key] <= 0:
             raise ValueError(f"{key} must be positive.")
     for key in ("roughness_m", "rainfall_m_year", "erodibility", "aerial_diffusion", "marine_diffusion"):
@@ -100,7 +105,9 @@ def _write_run(run_dir, settings, dem, design):
             ET.SubElement(item, key).text = str(value)
 
     section("grid", {"demfile": "dem.csv", "resfactor": 1, "boundary": "fixed"})
-    section("time", {"start": 0, "end": duration, "display": display, "meshout": 1})
+    step = effective_process_step(config)
+    section("time", {"start": 0, "end": duration, "display": display, "meshout": 1,
+                     "mindt": min(1.0, step), "maxdt": step})
     section("strata", {"stratdx": float(xs[1] - xs[0]), "laytime": layer, "poro0": config.get("initial_porosity", 0.52), "poroC": config.get("compaction_per_km", 0.47)})
     section("sea", {"position": config["sea_level_m"]})
     rain = ET.SubElement(root, "precipitation")
@@ -125,6 +132,7 @@ def _write_run(run_dir, settings, dem, design):
         from badlands_design import DEFAULT_CLASSES, add_classes
         add_classes(root,run_dir,dem[order],layer,DEFAULT_CLASSES,1.)
         config["model_builder"]={"classes":DEFAULT_CLASSES}
+    config["effective_process_max_step_years"] = float(root.findtext("time/maxdt"))
     ET.SubElement(root, "outfolder").text = "output"
     ET.indent(root)
     xml = run_dir / "model.xml"

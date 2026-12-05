@@ -9,6 +9,24 @@ import platform
 from pathlib import Path
 
 
+def run_through_final_interval(model):
+    run = model.run_to_time
+    if importlib.metadata.version("badlands") == "2.3.1":
+        # The upstream loop jumps straight to tEnd when the next event is the
+        # end of the run. Apply the one-condition fix to this instance only.
+        import inspect
+        import textwrap
+
+        source = textwrap.dedent(inspect.getsource(run))
+        guard = "if tStop < tEnd:"
+        if source.count(guard) == 1:
+            source = source.replace(guard, "if tStop <= tEnd:")
+            namespace = {}
+            exec(compile(source, inspect.getfile(run), "exec"), run.__globals__, namespace)
+            run = namespace["run_to_time"].__get__(model)
+    run(model.input.tEnd, verbose=True)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("xml", type=Path)
@@ -42,10 +60,11 @@ def main() -> None:
     from badlands_layer_flow import normalize_inlets, record_layer_flow
     if model.input.riverNb and importlib.metadata.version("badlands") == "2.3.1":
         normalize_inlets(model)
-    with record_layer_flow(model):
-        model.run_to_time(model.input.tEnd, verbose=True)
+    with record_layer_flow(model) as steps:
+        run_through_final_interval(model)
     Path("runtime.json").write_text(json.dumps({
         "python": platform.python_version(), "badlands": importlib.metadata.version("badlands"),
+        "transport_steps": steps,
         "end_time_years": model.input.tEnd, "output_folder": str(model.input.outDir),
     }, indent=2), encoding="utf-8")
 

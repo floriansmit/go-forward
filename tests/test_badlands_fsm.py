@@ -24,6 +24,7 @@ def test_prepare_dem_and_xml(tmp_path):
     xml = prepare_run(run, {"nx": 4, "ny": 3, "origin_x": 500000.0})
     tree = ET.parse(xml)
     assert tree.findtext("strata/stratdx") == "500.0"
+    assert tree.findtext("erocoeffs/rocktype") == "2"
     assert tree.findtext("grid/demfile") == "dem.csv"
     assert tree.findtext("outfolder") == "output"
     assert tree.findtext("tectonic/disp/dfile") == "tectonics.csv"

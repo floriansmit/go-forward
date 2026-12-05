@@ -5,6 +5,7 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 from badlands_design import (
+    DEFAULT_CLASSES,
     bundled_curves,
     composite_curve,
     load_reference,
@@ -293,7 +294,10 @@ def model_builder(key, output_editor):
             )
     with sediments:
         tracking = st.checkbox(
-            "Track sediment classes through erosion and deposition", key=key + "track"
+            "Track sediment classes through erosion and deposition",
+            value=True,
+            key=key + "track",
+            help="New models track sand and mud by default. Edit the classes here or clear this option for a bulk run.",
         )
         classes = []
         active = 1.0
@@ -304,7 +308,7 @@ def model_builder(key, output_editor):
             classes = edit_rows(
                 "Substratum layers",
                 ["name", "grain_mm", "erodibility", "thickness_m", "density_kg_m3"],
-                [["Sand", 0.25, 1e-6, 5.0, 2650.0], ["Mud", 0.01, 5e-7, 30.0, 2600.0]],
+                [list(c.values()) for c in DEFAULT_CLASSES],
                 key + "classes",
             )
             if classes and st.toggle(

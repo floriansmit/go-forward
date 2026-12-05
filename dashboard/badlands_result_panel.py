@@ -198,6 +198,51 @@ def result_workbench(selected, source_dir, key):
         manifest["depth_convention"] = (
             "Depth below input seismic datum, metres positive down"
         )
+    flow_properties = manifest.get("flow_properties", {})
+    if flow_properties and st.toggle(
+        "Explore river flow by layer",
+        key=key + "flowmap",
+        help="Inspect water discharge, transported sediment or local erosion before choosing environment thresholds.",
+    ):
+        cols = st.columns(2)
+        quantity = cols[0].selectbox(
+            "River property",
+            list(flow_properties),
+            format_func=flow_properties.get,
+            key=key + "flowfield",
+        )
+        layers = props["BDLLAYER"][:, 0, 0].astype(int).tolist()
+        layer = cols[1].selectbox(
+            "Depositional layer",
+            layers,
+            key=key + "flowlayer",
+            help="Layers are numbered from oldest to youngest.",
+        )
+        index = layers.index(layer)
+        values = props[quantity][index]
+        visible = active[index] & (values >= 0)
+        if visible.any():
+            fig = go.Figure(
+                go.Heatmap(
+                    x=(nodes[0, 0, 1:, 0] + nodes[0, 0, :-1, 0]) / 2,
+                    y=(nodes[0, 1:, 0, 1] + nodes[0, :-1, 0, 1]) / 2,
+                    z=np.where(visible, values, np.nan),
+                    colorscale="Blues",
+                    hoverongaps=False,
+                )
+            )
+            fig.update_layout(
+                title=flow_properties[quantity],
+                xaxis_title="Easting (m)",
+                yaxis_title="Northing (m)",
+                yaxis_scaleanchor="x",
+            )
+            st.plotly_chart(fig, key=key + "flowplot")
+            st.caption(
+                f"Active cell range {values[visible].min():.4g}–{values[visible].max():.4g}. Each value averages the simulated timesteps for this layer."
+            )
+        else:
+            st.info("This layer has no recorded river values in active cells.")
     interpret = st.toggle(
         "Define discrete facies",
         key=key + "interpret",

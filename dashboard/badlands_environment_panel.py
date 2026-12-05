@@ -21,9 +21,10 @@ LABELS = {
 def environment_editor(props, active, manifest, project, key):
     classes = manifest.get("sediment_properties", {})
     labels = dict(LABELS, **{k: f"{v} (%)" for k, v in classes.items()})
+    labels.update(manifest.get("flow_properties", {}))
     fields = {k: np.asarray(v, float) for k, v in props.items() if k in labels}
     fields["WDEPTH"] = -fields["BDLPALEO"]
-    for k in classes:
+    for k in [*classes, *manifest.get("flow_properties", {})]:
         fields[k] = np.where(fields[k] >= 0, fields[k], np.nan)
     if classes:
         count = np.count_nonzero(active & (fields["BDLCOV"] < 100 - 1e-8))
@@ -33,6 +34,10 @@ def environment_editor(props, active, manifest, project, key):
     else:
         st.info(
             "For sediment percentages, enable class tracking and export a snapshot from a newly prepared run. This grid supports environments based on its available properties."
+        )
+    if manifest.get("flow_properties"):
+        st.caption(
+            "Water discharge combines upstream runoff and inlet water. Sediment load measures transported sediment. Gross fluvial erosion measures material removed locally. Values are averaged over simulated timesteps in each layer."
         )
     previous = manifest.get("environment_calculator", {})
     formulas = []

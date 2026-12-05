@@ -149,7 +149,7 @@ def test_builder_and_calibration_workflow(dashboard_workspace, stratal_snapshot)
     key = "badlands::Smoke_siliciclastics::"
     app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "dashboard/streamlit_app.py"),
                             default_timeout=60).run()
-    app.checkbox(key=key+"track").check().run()
+    assert app.checkbox(key=key+"track").value is True
     app.selectbox(key=key+"ref").select("User-defined table").run()
     next(b for b in app.button if b.label == "Prepare run").click().run()
     assert not app.exception

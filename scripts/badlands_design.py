@@ -121,12 +121,75 @@ def surface(x, y, sw, se, nw, ne):
     return (1 - v) * ((1 - u) * sw + u * se) + v * ((1 - u) * nw + u * ne)
 
 
+DEFAULT_CLASSES = (
+    dict(
+        name="Sand",
+        grain_mm=0.25,
+        erodibility=1e-6,
+        thickness_m=5.0,
+        density_kg_m3=2650.0,
+    ),
+    dict(
+        name="Mud",
+        grain_mm=0.01,
+        erodibility=5e-7,
+        thickness_m=30.0,
+        density_kg_m3=2600.0,
+    ),
+)
+
+
+def fields(parent, pairs):
+    for name, value in pairs.items():
+        ET.SubElement(parent, name).text = str(value)
+
+
+def add_classes(root, folder, dem, layer_interval, classes, active_m):
+    names = [str(c["name"]).strip() for c in classes]
+    if len(set(names)) != len(names) or any(not name for name in names):
+        raise ValueError("Sediment classes need unique names.")
+    if classes:
+        if any(
+            not isinstance(c["name"], str)
+            or not np.isfinite(c.get("grain_mm", 1))
+            or c.get("grain_mm", 1) <= 0
+            for c in classes
+        ):
+            raise ValueError("Sediment classes need a name and a positive grain size.")
+        rocks = ET.SubElement(root, "erocoeffs")
+        fields(
+            rocks,
+            {
+                "rocktype": len(classes),
+                "actlay": active_m,
+                "laytime": layer_interval,
+                "erolayers": len(classes),
+            },
+        )
+        for i, c in enumerate(classes):
+            if (
+                not np.isfinite(
+                    [c["erodibility"], c["thickness_m"], c["density_kg_m3"]]
+                ).all()
+                or min(c["thickness_m"], c["density_kg_m3"]) <= 0
+                or c["erodibility"] < 0
+            ):
+                raise ValueError(
+                    "Each class needs positive thickness and density and non-negative erodibility."
+                )
+            fields(ET.SubElement(rocks, "rockero"), {"erorock": c["erodibility"]})
+            file = f"substratum_{i}.csv"
+            np.savetxt(
+                folder / file,
+                np.tile([c["thickness_m"], i], (len(dem), 1)),
+                fmt=["%.12g", "%d"],
+            )
+            fields(ET.SubElement(rocks, "erolay"), {"laymap": file})
+    return names
+
+
 def add_forcing(root, folder, dem, duration, layer_interval, design):
     """Write the editable design as native Badlands 2.3.1 inputs."""
-
-    def fields(parent, pairs):
-        for name, value in pairs.items():
-            ET.SubElement(parent, name).text = str(value)
 
     curve = np.asarray(design["curve"], dtype=float)
     if (
@@ -167,46 +230,9 @@ def add_forcing(root, folder, dem, duration, layer_interval, design):
                 {"dstart": t0, "dend": t1, "dfile": file},
             )
     classes = design["classes"]
-    names = [str(c["name"]).strip() for c in classes]
-    if len(set(names)) != len(names) or any(not name for name in names):
-        raise ValueError("Sediment classes need unique names.")
-    if classes:
-        if any(
-            not isinstance(c["name"], str)
-            or not np.isfinite(c.get("grain_mm", 1))
-            or c.get("grain_mm", 1) <= 0
-            for c in classes
-        ):
-            raise ValueError("Sediment classes need a name and a positive grain size.")
-        rocks = ET.SubElement(root, "erocoeffs")
-        fields(
-            rocks,
-            {
-                "rocktype": len(classes),
-                "actlay": design["active_m"],
-                "laytime": layer_interval,
-                "erolayers": len(classes),
-            },
-        )
-        for i, c in enumerate(classes):
-            if (
-                not np.isfinite(
-                    [c["erodibility"], c["thickness_m"], c["density_kg_m3"]]
-                ).all()
-                or min(c["thickness_m"], c["density_kg_m3"]) <= 0
-                or c["erodibility"] < 0
-            ):
-                raise ValueError(
-                    "Each class needs positive thickness and density and non-negative erodibility."
-                )
-            fields(ET.SubElement(rocks, "rockero"), {"erorock": c["erodibility"]})
-            file = f"substratum_{i}.csv"
-            np.savetxt(
-                folder / file,
-                np.tile([c["thickness_m"], i], (len(dem), 1)),
-                fmt=["%.12g", "%d"],
-            )
-            fields(ET.SubElement(rocks, "erolay"), {"laymap": file})
+    names = add_classes(
+        root, folder, dem, layer_interval, classes, design.get("active_m", 1.0)
+    )
     flex = design.get("flexure")
     if flex:
         if not (

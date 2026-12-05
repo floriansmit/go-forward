@@ -121,10 +121,15 @@ def _write_run(run_dir, settings, dem, design):
         from badlands_design import add_forcing
         add_forcing(root, run_dir, dem[order], duration, layer, design)
         config["model_builder"] = design["metadata"]
+    else:
+        from badlands_design import DEFAULT_CLASSES, add_classes
+        add_classes(root,run_dir,dem[order],layer,DEFAULT_CLASSES,1.)
+        config["model_builder"]={"classes":DEFAULT_CLASSES}
     ET.SubElement(root, "outfolder").text = "output"
     ET.indent(root)
     xml = run_dir / "model.xml"
     ET.ElementTree(root).write(xml, encoding="utf-8", xml_declaration=True)
+    shutil.copyfile(Path(__file__).with_name("badlands_layer_flow.py"),run_dir / "badlands_layer_flow.py")
     shutil.copyfile(Path(__file__).with_name("badlands_class_transport.py"), run_dir / "badlands_class_transport.py")
     shutil.copyfile(Path(__file__).with_name("run_badlands_model.py"), run_dir / "run_model.py")
     config.update({"dem_source": design["metadata"]["dem_source"] if design else ("uploaded" if custom_dem else "generated")})
@@ -264,7 +269,8 @@ def export_grdecl(
             properties[name].extend(values.ravel().tolist())
         if poro is not None:
             properties["PORO"].extend(_mean_corners(poro[order, layer].reshape(base.shape)).ravel().tolist())
-    from badlands_composition import export_composition
+    from badlands_composition import export_composition, export_flow
+    flow_properties = export_flow(source, properties, thick, layers, order, (ny+1,nx+1))
     sediment_properties = export_composition(source, properties, thick, layers, order, (ny+1,nx+1))
     coord, zcorn = [], []
     top, bottom = surfaces[0][0], surfaces[-1][1]
@@ -289,7 +295,7 @@ def export_grdecl(
         for name, values in properties.items():
             write_property(handle, name, (f"{v:.12g}" for v in values))
     manifest = {
-        "sediment_properties": sediment_properties,
+        "sediment_properties": sediment_properties, "flow_properties": flow_properties,
         "source": str(source.resolve()), "source_sha256": hashlib.sha256(source.read_bytes()).hexdigest(),
         "grdecl": target.name, "dimensions": [nx, ny, nz], "active_cells": sum(properties["ACTNUM"]),
         "datum_elevation_m": datum_elevation_m, "depth_convention": "datum_elevation_m - Badlands elevation",

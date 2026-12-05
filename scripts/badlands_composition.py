@@ -52,3 +52,26 @@ def export_composition(source, props, thick, layers, order, shape):
                 )
                 props[key].extend(percent.ravel())
         return names
+
+
+def export_flow(source, props, thick, layers, order, shape):
+    from badlands_layer_flow import FLOW_FIELDS
+
+    with h5py.File(source, "r") as h:
+        if "fluvialHistory" not in h:
+            return {}
+        group = h["fluvialHistory"]
+        for key in FLOW_FIELDS:
+            if key not in group or group[key].shape != thick.shape:
+                raise ValueError("Incomplete fluvial layer history.")
+            props[key] = []
+            for layer in layers:
+                values = group[key][:, layer][order].reshape(shape)
+                # Average the spatial flow field over the cell footprint. Discharge
+                # is a routed flux, so summing adjacent node fluxes double counts it.
+                valid = np.isfinite(values) & (values >= 0)
+                cell = np.where(
+                    corner_sum(valid.astype(float)) == 4, corner_sum(values) / 4, -1.0
+                )
+                props[key].extend(cell.ravel())
+        return FLOW_FIELDS.copy()

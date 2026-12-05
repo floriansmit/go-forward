@@ -39,7 +39,11 @@ def main() -> None:
         settings = Path("settings.json")
         config = json.loads(settings.read_text(encoding="utf-8")) if settings.exists() else {}
         configure_classes(model, config.get("model_builder",{}).get("classes",[]))
-    model.run_to_time(model.input.tEnd, verbose=True)
+    from badlands_layer_flow import normalize_inlets, record_layer_flow
+    if model.input.riverNb and importlib.metadata.version("badlands") == "2.3.1":
+        normalize_inlets(model)
+    with record_layer_flow(model):
+        model.run_to_time(model.input.tEnd, verbose=True)
     Path("runtime.json").write_text(json.dumps({
         "python": platform.python_version(), "badlands": importlib.metadata.version("badlands"),
         "end_time_years": model.input.tEnd, "output_folder": str(model.input.outDir),

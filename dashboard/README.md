@@ -28,7 +28,7 @@ Projects are listed from `data/<project>/`. Import one or more source GRDECLs fr
 
 ## Viewer behaviour
 
-GRDECL grids are displayed by cell centre by default for performance. Map, cross-section, and 3D views support I/J/K selection, next/previous layer controls, static extents, vertical exaggeration, and discrete categorical palettes. The experimental true-cell view renders only the selected K layer and can be slower for large models.
+GRDECL files open in the 3D viewer with full-resolution corner-point geometry. Use Grid display to cut away cells or isolate a layer, and Visible facies to filter categories. Drag with the left mouse button to orbit, drag with the middle button to pan, and scroll to zoom. Hover over a cell to inspect its indices and property value. Map viewer shows the top faces of a selected K layer. Cross-section shows an I, J, or K slice.
 
 `Facies`, `RockType`, and common lithology names are detected as discrete integer classifications. The project definition JSON provides labels and colours.
 

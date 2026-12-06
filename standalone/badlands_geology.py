@@ -22,7 +22,7 @@ from badlands_design import (
 from badlands_fsm import regular_grid
 from badlands_markers import marker_ages
 from badlands_study import input_path
-from badlands_supply import mixed_sources
+from badlands_supply import PROFILE_NAMES, inlet_footprint, mixed_sources
 
 
 def forcing_signatures(folder):
@@ -292,7 +292,7 @@ class Geology:
 
         supply = tab(editor.tabs, "Sediment supply")
         note = W.QLabel(
-            "Give each river one row per time interval. Set its location in model coordinates and its sediment mixture by mass."
+            "Set one row per river and time interval. Place the centre on the map, then choose its footprint. Water and sediment values are totals across the full width."
         )
         self.supply_note = note
         note.setWordWrap(True)
@@ -319,7 +319,7 @@ class Geology:
             [
                 "Older (Ma)",
                 "Younger (Ma)",
-                "Inlet locations",
+                "Source centres",
                 "Water (m³/s)",
                 "Sediment (Mt/yr)",
             ]
@@ -331,6 +331,55 @@ class Geology:
         self.totals.hide()
         supply.addWidget(self.totals)
         supply.addWidget(self.supply)
+        self.profile_box = W.QGroupBox("Selected source footprint")
+        controls = W.QGridLayout(self.profile_box)
+        self.profile_shape = W.QComboBox()
+        self.profile_shape.addItems(PROFILE_NAMES)
+        self.width = W.QDoubleSpinBox()
+        self.width.setRange(0.01, 1e8)
+        self.width.setSuffix(" m")
+        self.bearing = W.QDoubleSpinBox()
+        self.bearing.setRange(0, 180)
+        self.bearing.setSuffix("°")
+        self.sigma = W.QDoubleSpinBox()
+        self.sigma.setRange(1, 100)
+        self.sigma.setSuffix(" %")
+        for col, (label, control, hint) in enumerate(
+            (
+                (
+                    "Profile",
+                    self.profile_shape,
+                    "The same spatial weights divide the interval's water and sediment totals.",
+                ),
+                (
+                    "Full width",
+                    self.width,
+                    "End-to-end length of the inlet line. Several grid spacings resolve the profile.",
+                ),
+                (
+                    "Line bearing",
+                    self.bearing,
+                    "Clockwise from model north along the source line. 0° runs north–south and 90° east–west.",
+                ),
+                (
+                    "Gaussian spread",
+                    self.sigma,
+                    "Standard deviation as a percentage of the full width. Smaller values concentrate supply near the centre.",
+                ),
+            )
+        ):
+            caption = W.QLabel(label)
+            caption.setToolTip(hint)
+            control.setToolTip(hint)
+            controls.addWidget(caption, 0, col)
+            controls.addWidget(control, 1, col)
+        supply.addWidget(self.profile_box)
+        for spin in (self.width, self.bearing, self.sigma):
+            spin.setKeyboardTracking(False)
+            spin.valueChanged.connect(self.edit_profile)
+        self.profile_shape.currentTextChanged.connect(self.edit_profile)
+        self.supply.table.itemSelectionChanged.connect(self.show_profile)
+        self.show_profile()
         self.mix_title = W.QLabel("Selected interval · sediment mixture by mass (%)")
         supply.addWidget(self.mix_title)
         self.mixture = W.QTableWidget(1, 0)
@@ -407,10 +456,62 @@ class Geology:
                     )
                 ):
                     self.totals.setItem(i, j, W.QTableWidgetItem(f"{v:.10g}"))
-        for widget in (self.supply, self.mix_title, self.mixture, self.place_river):
+        for widget in (
+            self.supply,
+            self.profile_box,
+            self.mix_title,
+            self.mixture,
+            self.place_river,
+        ):
             widget.setVisible(not checked)
         self.totals.setVisible(checked)
         self.refresh()
+
+    def profile(self, row):
+        item = self.supply.table.item(row, 0) if row >= 0 else None
+        return item.data(C.Qt.ItemDataRole.UserRole) if item else None
+
+    def show_profile(self):
+        row = self.supply.table.currentRow()
+        self.profile_box.setEnabled(row >= 0)
+        profile = self.profile(row) or {}
+        controls = (self.profile_shape, self.width, self.bearing, self.sigma)
+        blockers = [C.QSignalBlocker(widget) for widget in controls]
+        self.profile_shape.setCurrentText(profile.get("shape", "Point"))
+        self.width.setValue(
+            profile.get("width_m", 3 * self.editor.fields["spacing_m"].value())
+        )
+        self.bearing.setValue(profile.get("bearing_deg", 90))
+        self.sigma.setValue(profile.get("sigma_pct", 20))
+        self.enable_profile_fields()
+        del blockers
+
+    def enable_profile_fields(self):
+        shape = self.profile_shape.currentText()
+        self.width.setEnabled(shape != "Point")
+        self.bearing.setEnabled(shape != "Point")
+        self.sigma.setEnabled(shape == "Gaussian")
+
+    def edit_profile(self, *_):
+        self.enable_profile_fields()
+        i = self.supply.table.currentRow()
+        if i >= 0:
+            shape = self.profile_shape.currentText()
+            data = (
+                None
+                if shape == "Point"
+                else dict(
+                    shape=shape,
+                    width_m=self.width.value(),
+                    bearing_deg=self.bearing.value(),
+                    sigma_pct=self.sigma.value(),
+                )
+            )
+            self.supply.table.item(i, 0).setData(C.Qt.ItemDataRole.UserRole, data)
+            self.refresh()
+
+    def profiles(self):
+        return [self.profile(i) for i in range(self.supply.table.rowCount())]
 
     def show_mixture(self):
         if self.loading:
@@ -465,8 +566,35 @@ class Geology:
         if idx >= 0 and not self.summary_mode.isChecked():
             r = self.supply.rows()[idx]
             if r[3] and r[4]:
-                ax.annotate(r[0], (float(r[3]), float(r[4])), weight="bold")
-        ax.set_title(f"{len(sites)} inlet locations")
+                px, py = float(r[3]), float(r[4])
+                profile = self.profile(idx)
+                if profile:
+                    points = np.array(inlet_footprint(*self.axes(), px, py, profile))
+                    angle = np.deg2rad(profile["bearing_deg"])
+                    ends = np.array([-0.5, 0.5]) * profile["width_m"]
+                    ax.plot(
+                        px + ends * np.sin(angle),
+                        py + ends * np.cos(angle),
+                        color="#145774",
+                    )
+                    ax.scatter(
+                        points[:, 0],
+                        points[:, 1],
+                        s=135 * points[:, 2] / points[:, 2].max(),
+                        color="#007e91",
+                        edgecolors="white",
+                        linewidths=0.5,
+                        zorder=4,
+                    )
+                    ax.set_title(
+                        f"{profile['shape']} · {profile['width_m']:g} m · peak inlet share {points[:, 2].max():.1%}"
+                    )
+                    ax.annotate(
+                        r[0], (px, py), xytext=(5, 6), textcoords="offset points"
+                    )
+                    return
+                ax.annotate(r[0], (px, py), weight="bold")
+        ax.set_title(f"{len(sites)} source centres")
 
     def pick_bathymetry(self):
         path, _ = W.QFileDialog.getOpenFileName(
@@ -850,7 +978,7 @@ class Geology:
             regular_grid(xyz(path))
         entries = []
         intervals = {}
-        for (
+        for index, (
             name,
             old_age,
             young_age,
@@ -859,7 +987,7 @@ class Geology:
             water,
             load,
             *shares,
-        ) in self.supply.rows():
+        ) in enumerate(self.supply.rows()):
             start, end = [elapsed(a, old, self.duration) for a in (old_age, young_age)]
             if (
                 not name
@@ -882,7 +1010,18 @@ class Geology:
             entry.update(
                 {f"{n} (%)": float(v) for n, v in zip(self.class_names, shares)}
             )
-            entries.append(entry)
+            for sx, sy, weight in inlet_footprint(
+                x, y, float(px), float(py), self.profile(index)
+            ):
+                entries.append(
+                    dict(
+                        entry,
+                        x_m=sx,
+                        y_m=sy,
+                        water_m3_s=entry["water_m3_s"] * weight,
+                        load_Mt_yr=entry["load_Mt_yr"] * weight,
+                    )
+                )
         return dict(
             curve=self.sea()[0],
             sources=mixed_sources(entries, classes),
@@ -923,6 +1062,7 @@ class Geology:
             inlets=asset(edit.inlets.text()),
             cycles=self.cycles.rows(),
             supply=self.supply.rows(),
+            profiles=self.profiles(),
             markers=self.markers.rows(),
             picks=self.picks.rows(),
         )
@@ -958,6 +1098,9 @@ class Geology:
             widget.table.setRowCount(0)
             for r in cfg[key]:
                 widget.add([r[0], absolute(r[1])] if key in ("maps", "depths") else r)
+        for i, profile in enumerate(cfg.get("profiles", [])):
+            self.supply.table.item(i, 0).setData(C.Qt.ItemDataRole.UserRole, profile)
+        self.show_profile()
         export = folder / "export_settings.json"
         if export.exists():
             edit.script.setPlainText(

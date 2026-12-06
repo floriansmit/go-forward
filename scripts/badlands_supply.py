@@ -7,6 +7,76 @@ from math import ceil, isclose, isfinite
 SECONDS_PER_YEAR = 31_557_600.0
 
 
+PROFILE_NAMES = ("Point", "Triangular wedge", "Gaussian", "Uniform line")
+
+
+def inlet_footprint(x, y, centre_x, centre_y, profile):
+    """Integrate a finite line source over the receiving regular-grid node cells."""
+    import numpy as np
+    from scipy.special import erf
+
+    if not (x[0] <= centre_x <= x[-1] and y[0] <= centre_y <= y[-1]):
+        raise ValueError("Place the inlet centre inside the model domain.")
+    if not profile or profile.get("shape") == "Point":
+        return [(centre_x, centre_y, 1.0)]
+    shape = profile["shape"]
+    width = float(profile["width_m"])
+    bearing = float(profile["bearing_deg"])
+    if (
+        shape not in PROFILE_NAMES
+        or not isfinite(width)
+        or width <= 0
+        or not isfinite(bearing)
+    ):
+        raise ValueError(
+            "Choose a profile, a positive full width and a finite line bearing."
+        )
+    half = width / 2
+    angle = np.deg2rad(bearing)
+    direction = np.array([np.sin(angle), np.cos(angle)])
+    direction[np.abs(direction) < 1e-14] = 0
+    cuts = [-half, half]
+    for axis, centre, component in zip((x, y), (centre_x, centre_y), direction):
+        reach = half * abs(component)
+        if centre - reach < axis[0] - 1e-8 or centre + reach > axis[-1] + 1e-8:
+            raise ValueError(
+                "The inlet line extends outside the domain. Move its centre, rotate it or reduce its width."
+            )
+        if component:
+            crossings = ((axis[:-1] + axis[1:]) / 2 - centre) / component
+            cuts.extend(crossings[(crossings > -half) & (crossings < half)])
+    edges = np.unique(cuts)
+    # A diagonal through a grid corner can produce two round-off-equivalent crossings.
+    keep = (edges[1:-1] < half - width * 1e-13) & (np.diff(edges)[:-1] > width * 1e-13)
+    edges = np.r_[-half, edges[1:-1][keep], half]
+    u = edges / half
+    if shape == "Triangular wedge":
+        cumulative = np.where(u <= 0, (1 + u) ** 2 / 2, 1 - (1 - u) ** 2 / 2)
+    elif shape == "Gaussian":
+        sigma = float(profile["sigma_pct"]) / 100 * width
+        if not isfinite(sigma) or sigma <= 0:
+            raise ValueError(
+                "Gaussian spread must be a positive percentage of the full width."
+            )
+        cumulative = erf(edges / (np.sqrt(2) * sigma))
+    else:
+        cumulative = u
+    weights = np.diff(cumulative)
+    weights /= weights.sum()
+    # Each interval lies inside one node's footprint. Midpoints also keep an
+    # interior line inside the active area when it runs near a domain edge.
+    offset = (edges[:-1] + edges[1:]) / 2
+    return [
+        (
+            float(centre_x + t * direction[0]),
+            float(centre_y + t * direction[1]),
+            float(w),
+        )
+        for t, w in zip(offset, weights)
+        if w > 0
+    ]
+
+
 def mixed_sources(entries, classes):
     """Split total mass by class. Allocate the river water only once."""
     names = [c["name"] for c in classes]

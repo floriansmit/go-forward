@@ -225,7 +225,7 @@ class RunGeology(ModelEditor):
         g = self.geology
         return dict(
             maps=g.maps.rows(),
-            supply=g.supply.rows(),
+            supply=(g.supply.rows(),g.profiles()),
             sea=(
                 self.curve.currentText(),
                 g.cycles.rows(),

@@ -61,3 +61,63 @@ def test_geological_variant_retains_interval_forcing(tmp_path, monkeypatch):
     assert (saved / "geology/recipe.json").exists()
     editor.close()
     variant.close()
+
+
+@pytest.mark.parametrize("shape", ["Uniform line", "Triangular wedge", "Gaussian"])
+def test_line_profile_is_symmetric_and_conservative(shape):
+    from badlands_supply import inlet_footprint
+
+    axis = np.arange(11) * 1000.0
+    spec = dict(shape=shape, width_m=5000, bearing_deg=90, sigma_pct=20)
+    pts = np.array(inlet_footprint(axis, axis, 5000, 5000, spec))
+    weights = pts[:, 2]
+    assert len(weights) == 5
+    assert weights.sum() == pytest.approx(1)
+    assert np.allclose(weights, weights[::-1])
+    if shape == "Uniform line":
+        assert np.allclose(weights, 0.2)
+    else:
+        assert weights[2] > weights[1] > weights[0]
+    diagonal = np.array(
+        inlet_footprint(axis, axis, 5000, 5000, dict(spec, bearing_deg=45))
+    )
+    assert np.allclose(diagonal[:, 0], diagonal[:, 1])
+    assert diagonal[:, 2].sum() == pytest.approx(1)
+    with pytest.raises(ValueError, match="outside"):
+        inlet_footprint(axis, axis, 0, 5000, spec)
+
+
+def test_profile_survives_run_copy_and_recompiles(tmp_path, monkeypatch):
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "standalone"))
+    from badlands_native_setup import ModelEditor
+    from badlands_run_geology import RunGeology
+    from badlands_supply import SECONDS_PER_YEAR
+
+    app = W.QApplication.instance() or W.QApplication([])
+    editor = ModelEditor()
+    g = editor.geology
+    g.supply.add(
+        ["A", editor.age.value(), editor.age.value() - 1, 4000, 4000, 12, 0.4, 25, 75]
+    )
+    g.profile_shape.setCurrentText("Gaussian")
+    g.width.setValue(2500)
+    base = editor.save(tmp_path)
+    reopened = RunGeology(base)
+    assert reopened.geology.profile(0)["shape"] == "Gaussian"
+    reopened.geology.profile_shape.setCurrentText("Uniform line")
+    variant = reopened.save(tmp_path)
+    for folder in (base, variant):
+        rivers = ET.parse(folder / "model.xml").findall("rivers/river")
+        assert len(rivers) == 10
+        assert sum(float(r.findtext("rQw")) for r in rivers) == pytest.approx(
+            12 * SECONDS_PER_YEAR
+        )
+        assert sum(
+            float(r.findtext("rQs")) for r in rivers if r.findtext("rck") == "0"
+        ) == pytest.approx(0.1)
+    assert np.allclose(
+        [float(r.findtext("rQs")) for r in rivers if r.findtext("rck") == "0"], 0.02
+    )
+    editor.close()
+    reopened.close()

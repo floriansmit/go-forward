@@ -1,4 +1,5 @@
 """Qt/PyVista inspection of Badlands corner-point cells in their original positions."""
+
 import json
 from pathlib import Path
 
@@ -25,8 +26,13 @@ class GridViewer(W.QWidget):
         self.scale = W.QSpinBox()
         self.scale.setRange(1, 1000)
         self.scale.setValue(10)
-        for label, widget in [("Property", self.property), ("View", self.mode), ("I", self.i),
-                              ("J", self.j), ("Vertical scale ×", self.scale)]:
+        for label, widget in [
+            ("Property", self.property),
+            ("View", self.mode),
+            ("I", self.i),
+            ("J", self.j),
+            ("Vertical scale ×", self.scale),
+        ]:
             controls.addWidget(W.QLabel(label))
             controls.addWidget(widget)
         self.status = W.QLabel("Open a Badlands GRDECL to inspect its cells.")
@@ -45,9 +51,21 @@ class GridViewer(W.QWidget):
         if not grid.active.any():
             raise ValueError("This grid contains no active cells.")
         manifest = path.with_suffix(".badlands.json")
-        keys = json.loads(manifest.read_text(encoding="utf-8"))["properties"] if manifest.exists() else []
+        meta = (
+            json.loads(manifest.read_text(encoding="utf-8"))
+            if manifest.exists()
+            else {}
+        )
+        keys = meta.get("properties", [])
+        if not keys and load_property(path, "Facies", grid.shape) is not None:
+            keys = ["Facies"]
         config = project / "original_grdecl" / "facies_config.json"
-        self.legend = json.loads(config.read_text(encoding="utf-8")) if config.is_file() else {}
+        self.legend = (
+            json.loads(config.read_text(encoding="utf-8")) if config.is_file() else {}
+        )
+        for k, entry in meta.get("facies_definitions", {}).items():
+            self.legend.setdefault("facies_names", {})[str(k)] = entry["name"]
+            self.legend.setdefault("facies_colors", {})[str(k)] = entry["color"]
         self.grid = None
         self.property.clear()
         self.property.addItems([k for k in keys if k != "ACTNUM"] + ["K"])
@@ -57,6 +75,7 @@ class GridViewer(W.QWidget):
             widget.setRange(1, maximum)
             widget.setValue((maximum + 1) // 2)
         self.grid = grid
+        self.geometry_mask = None
         self.cache = {}
         self.render()
 
@@ -69,7 +88,11 @@ class GridViewer(W.QWidget):
             self.status.setText(str(error))
 
     def draw(self):
-        grid, key, mode = self.grid, self.property.currentText(), self.mode.currentText()
+        grid, key, mode = (
+            self.grid,
+            self.property.currentText(),
+            self.mode.currentText(),
+        )
         if key not in self.cache:
             self.cache[key] = load_property(self.path, key, grid.shape)
         values = self.cache[key]
@@ -77,7 +100,10 @@ class GridViewer(W.QWidget):
             raise ValueError(f"{key} is missing from this grid.")
         keep = grid.active & np.isfinite(values) & (values > -1e29)
         # Native Badlands flow and composition histories use -1 for missing.
-        if key.upper().startswith(("BDLQ", "BDLP", "BDLEXPOS", "BDLSHAL", "BDLDEPSH")) and key.upper() != "BDLPALEO":
+        if (
+            key.upper().startswith(("BDLQ", "BDLP", "BDLEXPOS", "BDLSHAL", "BDLDEPSH"))
+            and key.upper() != "BDLPALEO"
+        ):
             keep &= values >= 0
         ii = np.arange(grid.shape[2])[None, None, :] == self.i.value() - 1
         jj = np.arange(grid.shape[1])[None, :, None] == self.j.value() - 1
@@ -87,18 +113,16 @@ class GridViewer(W.QWidget):
         self.j.setEnabled(mode in ("J section", "Fence"))
         self.plot.clear()
         count = int(keep.sum())
-        self.status.setText(f"{self.path.name}   ·   {count:,} active cells shown   ·   coordinates in {grid.unit}")
+        self.status.setText(
+            f"{self.path.name}   ·   {count:,} active cells shown   ·   coordinates in {grid.unit}"
+        )
         if not count:
             self.plot.render()
             return
-        corners = grid.corners[keep][:, [0, 1, 3, 2, 4, 5, 7, 6], :].copy()
-        corners[:, :, 2] *= -1
-        # The depth-axis inversion reverses winding. Swap the two four-corner faces.
-        corners = corners[:, [4, 5, 6, 7, 0, 1, 2, 3]]
-        cells = np.empty((count, 9), dtype=np.int64)
-        cells[:, 0] = 8
-        cells[:, 1:] = np.arange(count * 8).reshape(count, 8)
-        mesh = pv.UnstructuredGrid(cells, np.full(count, pv.CellType.HEXAHEDRON, np.uint8), corners.reshape(-1, 3))
+        if self.geometry_mask is None or not np.array_equal(self.geometry_mask, keep):
+            self.mesh = self.make_mesh(keep)
+            self.geometry_mask = keep
+        mesh = self.mesh
         mesh.cell_data[key] = values[keep]
         options = {"cmap": "viridis"}
         if key.lower() == "facies":
@@ -107,11 +131,21 @@ class GridViewer(W.QWidget):
             colors = self.legend.get("facies_colors", {})
             from matplotlib import colormaps
             from matplotlib.colors import to_hex
+
             palette = colormaps["tab20"].colors
             mesh.cell_data[key] = classes
-            options = dict(cmap=[colors.get(str(int(v)), to_hex(palette[n % len(palette)])) for n, v in enumerate(unique)],
-                           clim=(-0.5, len(unique)-0.5), annotations={float(n): f"{int(v)} {names.get(str(int(v)), '')}" for n, v in enumerate(unique)},
-                           scalar_bar_args={"n_labels": 0})
+            options = dict(
+                cmap=[
+                    colors.get(str(int(v)), to_hex(palette[n % len(palette)]))
+                    for n, v in enumerate(unique)
+                ],
+                clim=(-0.5, len(unique) - 0.5),
+                annotations={
+                    float(n): f"{int(v)} {names.get(str(int(v)), '')}"
+                    for n, v in enumerate(unique)
+                },
+                scalar_bar_args={"n_labels": 0},
+            )
         self.plot.add_mesh(mesh, scalars=key, show_edges=count < 5000, **options)
         self.plot.set_scale(zscale=self.scale.value())
         if mode == "I section":
@@ -121,3 +155,23 @@ class GridViewer(W.QWidget):
         else:
             self.plot.view_isometric()
         self.plot.reset_camera()
+
+    def make_mesh(self, keep):
+        count = int(keep.sum())
+        corners = self.grid.corners[keep][:, [4, 5, 7, 6, 0, 1, 3, 2], :]
+        corners[:, :, 2] *= -1
+        cells = np.empty((count, 9), dtype=np.int64)
+        cells[:, 0] = 8
+        cells[:, 1:] = np.arange(count * 8).reshape(count, 8)
+        return pv.UnstructuredGrid(
+            cells,
+            np.full(count, pv.CellType.HEXAHEDRON, np.uint8),
+            corners.reshape(-1, 3),
+        )
+
+    def well_mesh(self):
+        if self.geometry_mask is not None and np.array_equal(
+            self.geometry_mask, self.grid.active
+        ):
+            return self.mesh, self.geometry_mask
+        return self.make_mesh(self.grid.active), self.grid.active

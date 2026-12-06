@@ -14,7 +14,6 @@ if ($LASTEXITCODE) { throw "Dependency installation failed." }
 foreach ($subdir in @("dashboard","scripts","standalone")) {
     New-Item -ItemType Directory "$out/$subdir" | Out-Null
 }
-Copy-Item "$root/dashboard/badlands*" "$out/dashboard"
 Copy-Item "$root/dashboard/data" "$out/dashboard/data" -Recurse
 Copy-Item "$root/scripts/*badlands*.py" "$out/scripts"
 foreach ($file in @("grdecl_utils.py","grdecl_mesh.py","append_best_fit_tmap_to_grdecls.py","depth_preprocessing.py")) {

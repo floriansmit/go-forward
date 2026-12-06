@@ -1,17 +1,17 @@
 # Badlands Studio for Windows x64
 
-Extract the entire portable folder and open **Badlands Studio.cmd**. A Windows executable launcher is also included. The application includes Python, Qt, Qt WebEngine, PyVista and VTK. The model setup and risk tabs run the shared Badlands interface inside the window. The 3D results tab is a native PyVista renderer.
+Extract the portable folder and open **Badlands Studio.cmd**. The workbench uses native PySide6 widgets, a dockable project explorer and an embedded VTK/PyVista renderer. The bundled Python runtime starts the GUI directly.
 
-**Open project folder** selects the project that contains `FSM pyBadlands` and `original_grdecl`. A new empty project can also be used. The managed Badlands solver uses WSL2. Its initial installation is initiated from the model setup screen. Advanced solver settings allow an existing Badlands WSL distribution or Python environment.
+**Model setup** prepares fresh models with synthetic or imported XYZ topography, optional spatial subsidence, a constant or Haq/Miller sea-level curve, simulation and layer intervals, sediment classes, river inputs and calculated export properties. River schedule CSVs use columns `class,x_m,y_m,start_yr,end_yr,water_m3_yr,load_Mt_yr`. XYZ subsidence rates are metres per year, positive down. Imported maps must match the terrain grid. Prepared XML models with additional forcing can be opened through **Open prepared model**.
 
-After exporting a simulation, select **Open grid in PyVista**. **Open GRDECL** also reads a previously exported grid. Keep the companion `.badlands.json` next to the grid for property selection. Use the I and J controls to position cross sections or a fence, and vertical scale to inspect thin layers. The project facies dictionary supplies model colours.
+Select the project folder containing `FSM pyBadlands` and `original_grdecl`. Select a model in the tree to inspect its XML inputs or start it. **Solver settings** configures the managed WSL2 solver, an existing WSL solver, or an external Python with Badlands installed. Jobs use independent worker processes and write to the project. Reopen the project to inspect them after closing Studio.
 
-In **Open result comparison → Well logs**, select the observed curve and **Environmental facies**. **Observed facies dictionary** offers the Stenlille detailed and Regional Petrel templates. Published FA identifiers connect the LAS dictionary to the project model dictionary. Check the displayed equivalents, especially for regional groups. The matched observations CSV preserves the source LAS and model codes.
+**Sensitivity and risk** starts from a selected prepared model. Set the number of cases including the reference, uncertain parameters, their ranges and the maximum simultaneous cases. A Latin-hypercube study samples the factors jointly. One-factor-at-a-time studies use two perturbations per input plus one reference. An optional observations CSV takes `x_m,y_m,observed_m` and optional `elapsed_years` for marker height. Review each case, stop or resume a study in **Run results**. Completed Latin-hypercube studies show threshold probability and ascending percentiles of the sampled runs. Every concurrent case needs memory for a complete solver instance.
 
-To rebuild from a Windows x64 checkout, install uv and its managed Python 3.12 and run:
+**VTK viewer** opens exported GRDECL cells and supports property selection, 3D, I/J sections, fence diagrams and vertical exaggeration. Keep the companion `.badlands.json` for the property list. **Compare well LAS** samples the active facies grid along a vertical well and displays native colour tracks using the Stenlille detailed or regional Petrel legend. Enter well coordinates in the grid CRS and a depth index tied to the grid datum. Deviated measured depths require conversion to vertical depth first.
+
+To build from source on Windows x64, install uv and a managed Python 3.12. Choose an unused destination.
 
 ```powershell
-pwsh -File packaging/build_badlands_windows.ps1 -Destination dist/Badlands-Studio-x64
+pwsh -File packaging/build_badlands_windows.ps1 -Destination dist/Badlands-Native-Windows
 ```
-
-Choose a fresh destination. The executable starts the bundled runtime relative to its own directory. Qt and PyVista render locally. Simulations and ensembles write to the chosen project.

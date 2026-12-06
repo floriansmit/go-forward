@@ -85,3 +85,33 @@ def test_validated_interaction_surface():
     )
     assert np.isclose(prediction, 4) and np.isclose(q2, 1) and rmse < 1e-10
     assert study.response_surface(df.iloc[:4], bounds, "y", bounds) is None
+
+def test_parallel_cases_overlap_and_cancel_without_losing_completed_results(tmp_path, monkeypatch):
+    import threading
+    import time
+
+    base = tmp_path / "base"
+    prepare_run(base, {"nx": 5, "ny": 5})
+    path = study.create_study(tmp_path / "studies", base, {"rain": (.8, 1.2)}, study.SAMPLE,
+                              4, 42, {"backend":"python", "python":"unused"}, False, workers=2)
+    barrier = threading.Barrier(2)
+    seen = []
+    def cancel_during_solve(run, *args):
+        seen.append(run)
+        barrier.wait(timeout=10)
+        (path/"cancel.request").touch()
+        deadline = time.monotonic() + 10
+        while not (run/"cancel.request").exists():
+            assert time.monotonic() < deadline
+            time.sleep(.02)
+        return 1
+    monkeypatch.setattr(study, "run_model", cancel_during_solve)
+    study.execute(path)
+    assert len(seen) == 2 and study.read_status(path)["status"] == "cancelled"
+    assert not list(path.glob("*/result.json"))
+    (path/"cancel.request").unlink()
+    monkeypatch.setattr(study,"run_model",lambda *args: 0)
+    monkeypatch.setattr(study,"score_case",lambda *args: {"thickness_m": 1})
+    study.execute(path)
+    assert len(list(path.glob("*/result.json"))) == 5
+    assert study.read_status(path)["status"] == "completed"

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 import json
 import shutil
 import sys
@@ -156,8 +157,10 @@ def copy_inputs(source, target):
 
 
 def create_study(
-    parent, source, ranges, method, size, seed, runtime, allow_setup, observations=None
+    parent, source, ranges, method, size, seed, runtime, allow_setup, observations=None, *, workers=1
 ):
+    if type(workers) is not int or not 1 <= workers <= 64:
+        raise ValueError("Choose between 1 and 64 simultaneous cases.")
     rows = design(ranges, method, size, seed)
     if set(ranges) - set(available_factors(source)):
         raise ValueError("One or more selected factors are inactive in this baseline.")
@@ -193,6 +196,7 @@ def create_study(
         plan = {
             "source": str(source.resolve()),
             "method": method,
+            "workers": workers,
             "ranges": ranges,
             "seed": seed,
             "cases": rows,
@@ -381,6 +385,85 @@ def score_case(run, observations):
     return result
 
 
+def _execute_case(study, case, run, runtime, observations):
+    result = run.parent / "result.json"
+    try:
+        prepare_case(study, case, run)
+        if (study / "cancel.request").exists():
+            return False
+        if run_model(
+            run,
+            runtime["backend"],
+            runtime["python"],
+            runtime.get("distribution", ""),
+        ):
+            raise RuntimeError(
+                read_status(run).get("error")
+                or "Solver stopped. See badlands.log in the case folder."
+            )
+        values = score_case(run, observations)
+        options_path = run / "export_settings.json"
+        if options_path.is_file():
+            options = json.loads(options_path.read_text(encoding="utf-8"))
+            if options.get("calculation_script", "").strip():
+                options.pop("filename", None)
+                exported = export_grdecl(
+                    stratal_files(run)[-1],
+                    run / "grdecl/case.grdecl",
+                    **options,
+                )
+                values.update(
+                    {
+                        "calc_" + k: v
+                        for k, v in exported[
+                            "calculated_volume_weighted_means"
+                        ].items()
+                    }
+                )
+        tmp = result.with_suffix(".tmp")
+        tmp.write_text(
+            json.dumps(dict(**values, folder=run.name), allow_nan=False)
+        )
+        tmp.replace(result)
+        return True
+    except Exception as exc:
+        run.mkdir(exist_ok=True)
+        write_status(run, status="failed", error=str(exc))
+        return False
+
+
+def _schedule_cases(study, plan, runtime, observations):
+    workers = plan.get("workers", 1)
+    if type(workers) is not int or not 1 <= workers <= 64:
+        raise ValueError("Invalid concurrent case count.")
+    remaining = iter(case for case in plan["cases"] if not (study / case["case"] / "result.json").exists())
+    pending = {}
+    failed = 0
+    cancel = study / "cancel.request"
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        while True:
+            while len(pending) < workers and not cancel.exists():
+                case = next(remaining, None)
+                if case is None:
+                    break
+                folder = study / case["case"]
+                folder.mkdir(exist_ok=True)
+                run = folder / ("attempt_" + uuid.uuid4().hex[:8])
+                job = pool.submit(_execute_case, study, case, run, runtime, observations)
+                pending[job] = run
+                write_status(study, current=str(run), stage=", ".join(p.parent.name for p in pending.values()))
+            if not pending:
+                return failed
+            if cancel.exists():
+                for run in pending.values():
+                    if run.is_dir():
+                        (run / "cancel.request").touch()
+            done, _ = wait(pending, timeout=0.5, return_when=FIRST_COMPLETED)
+            for job in done:
+                del pending[job]
+                failed += not job.result()
+
+
 def execute(study):
     plan = json.loads((study / "design.json").read_text())
     observations = (
@@ -400,58 +483,7 @@ def execute(study):
                 log=log,
                 cancel_dir=study,
             )
-        failed = 0
-        for case in plan["cases"]:
-            if (study / "cancel.request").exists():
-                break
-            case_dir = study / case["case"]
-            result = case_dir / "result.json"
-            if result.exists():
-                continue
-            case_dir.mkdir(exist_ok=True)
-            run = case_dir / ("attempt_" + uuid.uuid4().hex[:8])
-            try:
-                write_status(study, current=str(run), stage=case["case"])
-                prepare_case(study, case, run)
-                if (study / "cancel.request").exists():
-                    break
-                if run_model(
-                    run,
-                    runtime["backend"],
-                    runtime["python"],
-                    runtime.get("distribution", ""),
-                ):
-                    raise RuntimeError(
-                        read_status(run).get("error")
-                        or "Solver stopped. See badlands.log in the case folder."
-                    )
-                values = score_case(run, observations)
-                options_path = run / "export_settings.json"
-                if options_path.is_file():
-                    options = json.loads(options_path.read_text(encoding="utf-8"))
-                    if options.get("calculation_script", "").strip():
-                        options.pop("filename", None)
-                        exported = export_grdecl(
-                            stratal_files(run)[-1],
-                            run / "grdecl/case.grdecl",
-                            **options,
-                        )
-                        values.update(
-                            {
-                                "calc_" + k: v
-                                for k, v in exported[
-                                    "calculated_volume_weighted_means"
-                                ].items()
-                            }
-                        )
-                tmp = result.with_suffix(".tmp")
-                tmp.write_text(
-                    json.dumps(dict(**values, folder=run.name), allow_nan=False)
-                )
-                tmp.replace(result)
-            except Exception as exc:  # noqa: BLE001 - record individual failures and finish independent cases.
-                failed += 1
-                write_status(run, status="failed", error=str(exc))
+        failed = _schedule_cases(study, plan, runtime, observations)
         status = (
             "cancelled"
             if (study / "cancel.request").exists()

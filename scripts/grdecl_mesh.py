@@ -8,7 +8,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
-import plotly.graph_objects as go
 from grdecl_utils import tokenize_grdecl
 
 
@@ -172,6 +171,8 @@ def mesh_figure(
     title="Grid cells",
     section_axis=None,
 ):
+    import plotly.graph_objects as go
+
     quads, ids, count = surface_mesh(grid, values, visible, top_only)
     fig = go.Figure()
     if not len(ids):

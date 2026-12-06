@@ -229,7 +229,11 @@ def test_sensitivity_workspace_runs_and_displays_risk(dashboard_workspace, monke
     app.run()
     assert not app.exception
     next(r for r in app.radio if r.label=="Study design").set_value("Latin hypercube").run()
+    next(i for i in app.number_input if i.label=="Total models to run").set_value(10).run()
+    assert any(e.label=="Preview 10 simulations" for e in app.expander)
     next(b for b in app.button if b.label=="Run sensitivity study").click().run()
+    plan_path, = project.rglob("design.json")
+    assert len(json.loads(plan_path.read_text())["cases"]) == 10
     assert not app.exception
     assert any(m.label=="Estimated risk" for m in app.metric)
     next(c for c in app.checkbox if c.label=="Show spatial probability").check().run()

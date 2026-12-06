@@ -230,14 +230,15 @@ def configure(parent, source, project, root, external, allow_setup, installed, k
     size, seed = 0, 0
     if method == SAMPLE:
         a, b = st.columns(2)
-        size = a.number_input(
-            "Sampled models",
-            2,
-            256,
-            12,
-            key=key + "size",
-            help="Adds one baseline run. More models improve probability resolution.",
+        total = a.number_input(
+            "Total models to run",
+            min_value=3,
+            max_value=257,
+            value=13,
+            key=key + "total_models",
+            help="Includes one reference model. For 60 runs, enter 60. The other 59 models sample the input ranges and determine the risk estimates.",
         )
+        size = total - 1
         seed = b.number_input(
             "Sampling seed",
             0,
@@ -246,12 +247,15 @@ def configure(parent, source, project, root, external, allow_setup, installed, k
             key=key + "seed",
             help="Reuse a seed and ranges to reproduce the same design.",
         )
+    else:
+        st.caption("This design runs one reference plus two models per selected input (low and high). Choose Latin hypercube to set a total model count.")
     rows = design(ranges, method, size, seed)
     data = observations(project, key)
     with st.expander(f"Preview {len(rows)} simulations"):
         st.dataframe(pd.DataFrame(rows), hide_index=True)
     st.caption(
-        f"Runs {len(rows)} full simulations sequentially, including the reference. Each case saves its own native outputs."
+        f"{len(rows)} models will run sequentially: 1 reference + {len(rows) - 1} "
+        f"{'sampled' if method == SAMPLE else 'low/high'} models."
     )
     if (source / "start_utc.txt").exists() and (source / "end_utc.txt").exists():
         elapsed = pd.Timestamp(

@@ -14,9 +14,11 @@ import time
 import urllib.request
 from pathlib import Path
 
-RUNTIME_VERSION = 1
+from bootstrap_badlands_linux import PATCH_ID, PROBE
+
+RUNTIME_VERSION = 2
 DISTRIBUTION = "GO-Forward-Badlands"
-LINUX_HOME = "/opt/go-forward/badlands-v1"
+LINUX_HOME = f"/opt/go-forward/badlands-v{RUNTIME_VERSION}"
 ROOTFS_NAME = "ubuntu-base-24.04.5-base-amd64.tar.gz"
 ROOTFS_URL = "https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/" + ROOTFS_NAME
 ROOTFS_SHA256 = "e77b6f10c2590cef872b33ee9f635a0e3fd1f57fb074c0e52b5c7f56147a0c86"
@@ -148,7 +150,7 @@ def run_setup_step(command: list[str], log, cancel_dir: Path | None, timeout: in
 
 
 def probe_runtime(runtime: dict) -> bool:
-    command = [runtime["python"], "-c", "from badlands.model import Model"]
+    command = [runtime["python"], "-c", PROBE]
     if runtime["backend"] == "wsl":
         command = ["wsl.exe", "-d", runtime["distribution"], "--exec", *command]
     try:
@@ -199,12 +201,13 @@ def ensure_managed_runtime(*, allow_setup: bool, stage, log, cancel_dir: Path | 
             if not sys.platform.startswith("linux") or any(shutil.which(tool) is None for tool in ("gcc", "gfortran", "git")):
                 raise RuntimeError("Managed setup requires Linux with GCC, GFortran and Git, or Windows with WSL 2. An external solver can be selected under advanced settings.")
             stage("Downloading Python and building Badlands")
-            run_setup_step([sys.executable, str(bootstrap), str(home / "linux-v1")], log, cancel_dir)
-            runtime = {"backend": "python", "distribution": "", "python": str(home / "linux-v1" / "env" / "bin" / "python")}
+            linux_home = home / f"linux-v{RUNTIME_VERSION}"
+            run_setup_step([sys.executable, str(bootstrap), str(linux_home)], log, cancel_dir)
+            runtime = {"backend": "python", "distribution": "", "python": str(linux_home / "env" / "bin" / "python")}
         stage("Validating solver")
         if not probe_runtime(runtime):
             raise RuntimeError("Badlands was installed but could not be started. See the setup log and retry.")
-        ready = {**runtime, "runtime_version": RUNTIME_VERSION, "badlands_version": "2.3.1"}
+        ready = {**runtime, "runtime_version": RUNTIME_VERSION, "badlands_version": "2.3.1", "patch": PATCH_ID}
         temporary = home / "ready.tmp"
         temporary.write_text(json.dumps(ready, indent=2), encoding="utf-8")
         temporary.replace(home / "ready.json")

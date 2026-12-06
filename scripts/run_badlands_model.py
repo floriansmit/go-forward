@@ -36,6 +36,7 @@ def main() -> None:
     if os.name == "posix" and os.getpgrp() != os.getpid():
         os.setsid()
     Path("model_pid.json").write_text(json.dumps({"pid": os.getpid()}), encoding="utf-8")
+    import badlands
     from badlands.model import Model
 
     model = Model()
@@ -64,6 +65,7 @@ def main() -> None:
         run_through_final_interval(model)
     Path("runtime.json").write_text(json.dumps({
         "python": platform.python_version(), "badlands": importlib.metadata.version("badlands"),
+        "go_forward_patch": getattr(badlands, "GO_FORWARD_PATCH", None),
         "transport_steps": steps,
         "end_time_years": model.input.tEnd, "output_folder": str(model.input.outDir),
     }, indent=2), encoding="utf-8")

@@ -71,16 +71,22 @@ are already available. Other architectures/platforms can use a separately
 installed solver through **Advanced solver settings**. That panel retains
 External Python and External WSL options for expert-managed installations.
 
-For expert installation only, follow the
-[upstream installation guide](https://badlands.readthedocs.io/en/latest/install.html).
-An example Linux/WSL environment using uv is:
+Managed runtime v2 builds the checksum-verified Badlands 2.3.1 source with
+GO-Forward's `drainage-chain-1` correction in both Fortran basin-routing
+routines. Existing managed users get a separate v2 environment when they
+approve solver setup after updating GO-Forward. The installer checks the
+patch identifier before recording a successful installation.
+
+To install the same patched solver for external use on Linux x64 or WSL,
+run the following from the GO-Forward checkout with the build prerequisites
+installed:
 
 ```bash
-uv venv --python 3.11 ~/.venvs/go-forward-badlands
-uv pip install --python ~/.venvs/go-forward-badlands/bin/python badlands==2.3.1 'git+https://github.com/kinnala/meshplex@09f25dc16501803685eea8b9a50d963a5e0169ee'
+python3 scripts/bootstrap_badlands_linux.py ~/.local/share/go-forward/external-badlands-v2
 ```
 
-Use that interpreter path only under advanced external runtime settings. The
+Select `~/.local/share/go-forward/external-badlands-v2/env/bin/python`
+(expanded to its absolute path) under advanced external runtime settings. The
 current PyPI meshplex package is not a substitute for the tested historical
 open-source fork. Do not install the Badlands solver into GO-Forward's `.venv`.
 

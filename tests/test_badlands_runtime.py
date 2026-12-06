@@ -9,6 +9,7 @@ import subprocess
 from types import SimpleNamespace
 
 import badlands_runtime as runtime
+import bootstrap_badlands_linux as bootstrap
 import pytest
 import run_badlands_pipeline as pipeline
 from badlands_fsm import prepare_run
@@ -75,6 +76,28 @@ def test_reuse_is_offline_and_does_not_reinstall(tmp_path, monkeypatch):
     monkeypatch.setattr(runtime, "wsl_distributions", lambda: pytest.fail("Already verified runtime should not reinstall"))
     with (tmp_path / "log").open("w") as log:
         assert runtime.ensure_managed_runtime(home=tmp_path, allow_setup=False, stage=lambda s: None, log=log) == ready
+
+
+def test_original_runtime_requires_upgrade(tmp_path):
+    (tmp_path / "ready.json").write_text(json.dumps({"runtime_version": 1, "python": "/old/env/bin/python"}))
+    assert runtime.cached_runtime(tmp_path) == {}
+
+
+def test_drainage_patch_covers_both_routines(tmp_path):
+    flow = tmp_path / "utils/flowalgo.f90"
+    flow.parent.mkdir()
+    original = "integer,dimension(pitNb) :: chainDrain\n"
+    package = tmp_path / "src/badlands/__init__.py"
+    package.parent.mkdir(parents=True)
+    package.touch()
+    flow.write_text(original)
+    with pytest.raises(ValueError, match="Unexpected Badlands"):
+        bootstrap.patch_drainage(tmp_path)
+    assert package.read_text() == ""
+    flow.write_text(original * 2)
+    bootstrap.patch_drainage(tmp_path)
+    assert flow.read_text().count("dimension(pygNodesNb+1)") == 2
+    assert bootstrap.PATCH_ID in package.read_text()
 
 
 def test_setup_requires_explicit_download_permission(tmp_path):

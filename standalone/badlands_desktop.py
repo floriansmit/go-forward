@@ -57,6 +57,7 @@ class Studio(W.QMainWindow):
         self.tabs = W.QStackedWidget()
         self.editor = ModelEditor()
         self.editor.tabs.tabBar().hide()
+        self.geologic_run = None
         self.prepared = PreparedInputs()
         self.prepared.save.clicked.connect(lambda: self.attempt(self.prepared.commit))
         self.study = StudyEditor()
@@ -274,6 +275,25 @@ class Studio(W.QMainWindow):
         if title in SETUP:
             idx = SETUP.index(title)
             if self.focus and (self.focus / "model.xml").is_file():
+                if idx in (0, 5, 6, 7, 8):
+                    if (
+                        self.geologic_run is None
+                        or self.geologic_run.source != self.focus
+                    ):
+                        from badlands_run_geology import RunGeology
+
+                        panel = RunGeology(self.focus)
+                        panel.prepare.clicked.connect(
+                            lambda: self.attempt(self.prepare_variant)
+                        )
+                        if self.geologic_run is not None:
+                            self.tabs.removeWidget(self.geologic_run)
+                            self.geologic_run.deleteLater()
+                        self.geologic_run = panel
+                        self.tabs.addWidget(panel)
+                    self.geologic_run.tabs.setCurrentIndex(idx)
+                    self.tabs.setCurrentWidget(self.geologic_run)
+                    return
                 self.prepared.load(
                     self.focus,
                     idx,
@@ -506,6 +526,10 @@ class Studio(W.QMainWindow):
                 raise ValueError("Select a prepared Badlands model or study folder.")
             self.extra.append(folder)
             self.refresh(folder)
+
+    def prepare_variant(self):
+        self.refresh(self.geologic_run.save(self.workspace / "runs"))
+        self.route(0, len(SETUP) + 1)
 
     def prepare(self):
         self.refresh(self.editor.save(self.workspace / "runs"))

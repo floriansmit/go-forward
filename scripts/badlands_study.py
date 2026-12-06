@@ -130,7 +130,7 @@ def design(ranges, method, size, seed):
     return rows
 
 
-def copy_inputs(source, target):
+def copy_inputs(source, target, *, include_geology=True):
     xml = ET.parse(source / "model.xml")
     if (
         xml.findtext("outfolder", "output") != "output"
@@ -149,6 +149,8 @@ def copy_inputs(source, target):
         value = (node.text or "").strip()
         if value and (node.tag.endswith(("file", "map")) or node.tag == "curve"):
             paths.add(input_path(source, value))
+    if include_geology and (source / "geology").is_dir():
+        paths.update(p for p in (source / "geology").rglob("*") if p.is_file())
     target.mkdir()
     for path in paths:
         dst = target / path.relative_to(source)

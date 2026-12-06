@@ -9,12 +9,8 @@ from uuid import uuid4
 
 import numpy as np
 from PySide6 import QtCore as C, QtWidgets as W
-from badlands_design import (
-    bundled_curves,
-    composite_curve,
-    load_reference,
-    read_numbers,
-)
+from badlands_design import bundled_curves, read_numbers
+from badlands_geology import Geology, on_grid
 from badlands_fsm import DEFAULTS, prepare_run
 from badlands_study import FACTORS, SAMPLE, SCREEN, available_factors, create_study
 from badlands_design import DEFAULT_CLASSES
@@ -100,6 +96,16 @@ class ModelEditor(W.QWidget):
             ),
         ]:
             self.field(domain, key, title, low, high, decimals, hint)
+        for axis in ("x", "y"):
+            self.field(
+                domain,
+                "origin_" + axis,
+                axis.upper() + " origin (m)",
+                -1e8,
+                1e8,
+                2,
+                "Coordinate of the first grid node. Imported terrain defines its own coordinates and spacing.",
+            )
         self.dem = W.QLineEdit()
         self.dem.setPlaceholderText("Use synthetic slope")
         browse = W.QPushButton("Import XYZ terrain…")
@@ -188,9 +194,7 @@ class ModelEditor(W.QWidget):
             self.field(forcing, key, title, low, high, decimals, hint)
         self.curve = W.QComboBox()
         self.curve.addItems(["Constant", *bundled_curves()])
-        forcing.addRow("Sea-level history", self.curve)
-        self.age = number(205.9, 0, 4600, 3)
-        forcing.addRow("Start age (Ma)", self.age)
+        self.age = number(205.9, 0, 4600, 8)
         sediment = self.page("Sediment and supply")
         self.classes = W.QTableWidget(0, 5)
         self.classes.setHorizontalHeaderLabels(
@@ -241,6 +245,7 @@ class ModelEditor(W.QWidget):
             "One exported property per line, e.g.\nNETSED = BDLTHICK * BDLP1 / 100"
         )
         self.tabs.addTab(self.script, "Property calculator")
+        self.geology = Geology(self, domain)
         self.prepare = W.QPushButton("Prepare new model")
         layout.addWidget(self.prepare)
 
@@ -292,6 +297,7 @@ class ModelEditor(W.QWidget):
         )
         if path:
             self.dem.setText(path)
+            self.geology.refresh()
 
     def save(self, parent):
         name = self.name.text().strip()
@@ -305,16 +311,6 @@ class ModelEditor(W.QWidget):
             if self.dem.text().strip()
             else None
         )
-        sea = None
-        if self.curve.currentIndex():
-            reference = load_reference(bundled_curves()[self.curve.currentText()])
-            sea, _ = composite_curve(
-                self.age.value(),
-                settings["duration_years"],
-                settings["sea_level_m"],
-                reference,
-                [],
-            )
         classes = []
         keys = ("name", "grain_mm", "density_kg_m3", "erodibility", "thickness_m")
         for i in range(self.classes.rowCount()):
@@ -323,10 +319,6 @@ class ModelEditor(W.QWidget):
                 dict(zip(keys, [vals[0], *map(float, vals[1:])], strict=True))
             )
         duration = settings["duration_years"]
-        if sea is None:
-            sea = np.array(
-                [[0, settings["sea_level_m"]], [duration, settings["sea_level_m"]]]
-            )
         sources = []
         if self.inlets.text().strip():
             import pandas as pd
@@ -351,8 +343,10 @@ class ModelEditor(W.QWidget):
             mapped = read_numbers(Path(self.submap.text()).read_bytes(), 3)
             if dem is None:
                 x, y = np.meshgrid(
-                    np.arange(settings["nx"]) * settings["spacing_m"],
-                    np.arange(settings["ny"]) * settings["spacing_m"],
+                    settings["origin_x"]
+                    + np.arange(settings["nx"]) * settings["spacing_m"],
+                    settings["origin_y"]
+                    + np.arange(settings["ny"]) * settings["spacing_m"],
                 )
                 xy = np.column_stack([x.ravel(), y.ravel()])
             else:
@@ -366,15 +360,34 @@ class ModelEditor(W.QWidget):
                 )
             rate = mapped[:, 2]
         events = [dict(start_yr=0, end_yr=duration, rate=rate)] if np.any(rate) else []
+        geology = self.geology.compile(classes)
+        if self.geology.bath.text().strip():
+            x, y = self.geology.axes()
+            xx, yy = np.meshgrid(x, y)
+            depth = on_grid(self.geology.bath.text(), x, y)
+            dem = np.column_stack(
+                (xx.ravel(), yy.ravel(), geology["curve"][0, 1] - depth)
+            )
+        if geology["events"] and self.submap.text().strip():
+            raise ValueError(
+                "Choose either dated cumulative maps or a single subsidence-rate grid."
+            )
+        if geology["sources"] and sources:
+            raise ValueError(
+                "Choose either the sediment supply table or a river schedule CSV."
+            )
         design = dict(
-            curve=sea,
+            curve=geology["curve"],
+            sequence_bounds=geology["sequence_bounds"],
             classes=classes,
-            events=events,
-            sources=sources,
+            events=geology["events"] or events,
+            sources=geology["sources"] or sources,
             metadata=dict(
                 dem_source="uploaded" if dem is not None else "generated",
                 classes=classes,
-                sources=sources,
+                sources=geology["sources"] or sources,
+                markers=geology["markers"],
+                picks=geology["picks"],
                 start_age_ma=self.age.value(),
                 sea_curve=self.curve.currentText(),
             ),
@@ -384,6 +397,7 @@ class ModelEditor(W.QWidget):
         with tempfile.TemporaryDirectory(dir=parent) as temp:
             folder = Path(temp) / "model"
             prepare_run(folder, settings, dem, design=design)
+            self.geology.archive(folder)
             export = {
                 "filename": "badlands.grdecl",
                 "facies_codes": [8, 4, 1],

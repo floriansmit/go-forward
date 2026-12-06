@@ -13,8 +13,8 @@ def marker_panel(h, axes, key, settings, defaults):
     if not st.checkbox("Correlate age and depth markers", key=key + "enable"):
         return
     model = settings.get("model_builder", {})
-    if "start_Ma" in model:
-        oldest = model["start_Ma"]
+    if "start_Ma" in model or "start_age_ma" in model:
+        oldest = model.get("start_Ma", model.get("start_age_ma"))
         step = settings["layer_interval_years"]
     else:
         st.caption(
@@ -44,7 +44,7 @@ def marker_panel(h, axes, key, settings, defaults):
     ages = marker_ages(rows, oldest, min(youngest, model.get("end_Ma", youngest)))
     f = st.file_uploader("Well marker picks (CSV)", type=["csv"], key=key + "csv")
     cols = ["well", "marker", "x_m", "y_m", "depth_m"]
-    records = []
+    records = model.get("picks", [])
     if f:
         df = pd.read_csv(io.BytesIO(f.getvalue()))
         if not set(cols) <= set(df):

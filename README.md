@@ -9,6 +9,8 @@
 
 GO-Forward is a local Streamlit dashboard and a set of reproducible Python tools for preparing corner-point GRDECL models for diagenetic and dynamic fracture modelling (DFM). It supports several geological workflow profiles from one project-level interface.
 
+The standalone Windows Qt/PyVista application is maintained separately in [Badlands Studio](https://github.com/floriansmit/badlands-fsm-gui).
+
 For RESQML-to-GRDECL conversion without the dashboard, use the
 [standalone folder workflow](standalone/README.md): place two depth horizons in
 `job/horizons/`, EPC/HDF simulations in `job/simulations/`, run the conversion

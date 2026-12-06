@@ -138,6 +138,14 @@ def _write_run(run_dir, settings, dem, design):
     if design is not None:
         from badlands_design import add_forcing
         add_forcing(root, run_dir, dem[order], duration, layer, design)
+        assets = design.get("geological_assets", {})
+        if assets:
+            folder = run_dir / "geology"
+            folder.mkdir()
+            for name, contents in assets.items():
+                if Path(name).name != name or name in ("", ".", ".."):
+                    raise ValueError("Geological asset names must be plain filenames.")
+                (folder / name).write_bytes(contents)
         config["model_builder"] = design["metadata"]
     else:
         from badlands_design import DEFAULT_CLASSES, add_classes

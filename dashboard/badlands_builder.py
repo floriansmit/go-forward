@@ -15,6 +15,7 @@ from badlands_design import (
 )
 from badlands_simulation import histories_editor, script_editor, uncertainty_editor
 from badlands_supply import mixed_sources, sediment_budget, transport_schedule
+from badlands_geological_setup import domain_map, cumulative_history, depth_references, distributed_rivers
 from badlands_processes import flexure_controls, resistance_controls
 from badlands_markers import marker_ages
 from badlands_map_editor import map_editor
@@ -186,6 +187,9 @@ def single_river(key, classes, xs, ys, markers, start, end):
             help="0.01 Mt/year supplies 10,000 tonnes each year. Set the mass mixture below.",
         ),
     )
+    if st.toggle("Place source centre on the map",key=key+"pickriver"):
+        from badlands_geological_setup import pick_coordinates
+        pick_coordinates(go.Figure(),xs,ys,key+"river_pick",key+"river_x",key+"river_y")
     remaining = 100
     for i, c in enumerate(classes):
         name = c["name"]
@@ -209,6 +213,7 @@ def single_river(key, classes, xs, ys, markers, start, end):
 
 
 def model_builder(key, output_editor):
+    setup,post = st.tabs(["Model building","Post-processing"])
     (
         domain,
         framework,
@@ -219,11 +224,9 @@ def model_builder(key, output_editor):
         processes,
         waves,
         climate,
-        simulation,
-        output,
-        scripts_tab,
         uncertainty,
-    ) = st.tabs(
+        simulation,
+    ) = setup.tabs(
         [
             "Model domain",
             "Age framework",
@@ -234,13 +237,13 @@ def model_builder(key, output_editor):
             "Transport processes",
             "Waves impact",
             "Climate",
-            "Simulation parameters",
-            "Output properties",
-            "Calculation scripts",
             "Uncertainty parameters",
+            "Simulation parameters",
         ]
     )
+    output,scripts_tab = post.tabs(["Output properties","Property calculator"])
     cfg = DEFAULTS.copy()
+    assets = {}
 
     def number(field, label, parent=st, **kwargs):
         hints = {
@@ -280,6 +283,8 @@ def model_builder(key, output_editor):
         number("spacing_m", "Node spacing (m)", cols[2], min_value=1.0)
         number("origin_x", "Origin easting (m)", cols[0])
         number("origin_y", "Origin northing (m)", cols[1])
+    with framework:
+        cols=st.columns(2)
         start = cols[0].number_input(
             "Oldest age (Ma)",
             value=DEFAULTS["duration_years"] / 1e6,
@@ -338,6 +343,27 @@ def model_builder(key, output_editor):
             "Dated horizons", ["marker", "age_Ma"], marker_input, key + "markerages"
         )
         markers = marker_ages(marker_rows, start, end)
+        picks_file = st.file_uploader(
+            "Import well depth picks (well, marker, x_m, y_m, depth_m)",
+            type="csv",
+            key=key + "setuppicksfile",
+        )
+        pick_cols = ["well", "marker", "x_m", "y_m", "depth_m"]
+        pick_seed = []
+        if picks_file:
+            frame = pd.read_csv(picks_file)
+            if not set(pick_cols) <= set(frame.columns):
+                raise ValueError("Well picks need well, marker, x_m, y_m and depth_m.")
+            pick_seed = frame[pick_cols].to_dict("records")
+        picks = edit_rows("Well depth picks", pick_cols, pick_seed, key + "setuppicks")
+        for pick in picks:
+            if (
+                not str(pick["well"]).strip()
+                or pd.isna(pick["well"])
+                or pick["marker"] not in markers
+                or not np.isfinite([pick[k] for k in pick_cols[2:]]).all()
+            ):
+                raise ValueError("Each well pick needs a named well, defined marker, finite model XY and depth in metres.")
         if markers:
             elapsed = np.array([(start - age) * 1e6 for age in markers.values()])
             if st.checkbox(
@@ -456,162 +482,6 @@ def model_builder(key, output_editor):
                 help="Thickness mixed by erosion and deposition. The starter scenario uses 1 m.",
                 key=key + "active",
             )
-    with structure:
-        st.markdown("**Initial bathymetry and topography**")
-        dem_file = st.file_uploader(
-            "Initial surface (X, Y, elevation in metres; positive up)",
-            type=["csv", "xyz", "txt"],
-            key=key + "dem",
-        )
-        if dem_file:
-            dem = read_numbers(dem_file.getvalue(), 3)
-            xs, ys, order = regular_grid(dem)
-            dem = dem[order]
-            x, y, z = dem.T
-        else:
-            xs = cfg["origin_x"] + np.arange(cfg["nx"]) * cfg["spacing_m"]
-            ys = cfg["origin_y"] + np.arange(cfg["ny"]) * cfg["spacing_m"]
-            x, y = (a.ravel() for a in np.meshgrid(xs, ys))
-            cols = st.columns(4)
-            corners = [
-                col.number_input(f"{name} elevation (m)", value=v, key=key + name)
-                for col, name, v in zip(
-                    cols, ["SW", "SE", "NW", "NE"], [250.0, 250.0, -150.0, -150.0]
-                )
-            ]
-            rough = number("roughness_m", "Initial roughness (m)", min_value=0.0)
-            z = surface(x, y, *corners) + np.random.default_rng(cfg["seed"]).normal(
-                0, rough, len(x)
-            )
-        st.caption(
-            "Add local highs or depressions with a Gaussian radius in metres. Elevation is positive upward."
-        )
-        edits = edit_rows(
-            "Surface adjustments",
-            ["x_m", "y_m", "radius_m", "height_m"],
-            [],
-            key + "edits",
-        )
-        z = z.copy()
-        for e in edits:
-            if not np.isfinite(list(e.values())).all() or e["radius_m"] <= 0:
-                raise ValueError(
-                    "Surface adjustments need finite coordinates, height and a positive radius."
-                )
-            z += e["height_m"] * np.exp(
-                -((x - e["x_m"]) ** 2 + (y - e["y_m"]) ** 2) / (2 * e["radius_m"] ** 2)
-            )
-        z, bath_edits = map_editor(
-            z, xs, ys, key + "bathdrawing", "Edit initial surface on map", "m"
-        )
-        dem = np.column_stack((x, y, z))
-        domain.caption(
-            f"Active footprint: {len(xs)} × {len(ys)} nodes, "
-            f"E {xs[0]:g}–{xs[-1]:g} m, N {ys[0]:g}–{ys[-1]:g} m. "
-            f"Simulation duration: {duration:g} years."
-        )
-        map_view(x, y, z, f"Initial surface at {start:g} Ma", "m", key + "bath")
-        st.markdown("**Subsidence history**")
-        st.caption(
-            "Enter positive-down corner rates in m/Myr or reference an uploaded XYZ rate map by filename. Uncovered intervals have zero displacement."
-        )
-        uploads = st.file_uploader(
-            "Subsidence rate maps (X, Y, m/Myr)",
-            accept_multiple_files=True,
-            type=["csv", "xyz", "txt"],
-            key=key + "maps",
-        )
-        maps = {f.name: f for f in uploads}
-        cols = ["older_Ma", "younger_Ma", "SW", "SE", "NW", "NE", "map_file"]
-        history = edit_rows(
-            "Structural intervals",
-            cols,
-            [[start, end, 500.0, 500.0, 500.0, 500.0, ""]],
-            key + "history",
-        )
-        events = []
-        interval_drawings = []
-        sel = None
-        if history:
-            sel = st.selectbox(
-                "Structural interval",
-                range(len(history)),
-                format_func=lambda i: (
-                    f"{history[i]['older_Ma']:g} → {history[i]['younger_Ma']:g} Ma"
-                ),
-                key=key + "event",
-            )
-        for index, row in enumerate(history):
-            t0, t1 = [round((start - row[c]) * 1e6, 8) for c in cols[:2]]
-            name = row["map_file"]
-            if pd.notna(name) and str(name).strip():
-                if name not in maps:
-                    raise ValueError(f"Upload the subsidence map {name}.")
-                a = read_numbers(maps[name].getvalue(), 3)
-                _, _, order = regular_grid(a)
-                if a.shape != dem.shape or not np.allclose(
-                    a[order, :2], dem[:, :2], rtol=0, atol=1e-6
-                ):
-                    raise ValueError(f"{name} must match the initial surface XY nodes.")
-                rates = a[order, 2]
-            else:
-                rates = surface(x, y, *(row[c] for c in cols[2:6]))
-            rates, drawings = map_editor(
-                rates,
-                xs,
-                ys,
-                f"{key}tectonic:{t0}:{t1}",
-                "Edit interval subsidence rate on map",
-                "m/Myr",
-                visible=index == sel,
-            )
-            interval_drawings.append(drawings)
-            events.append(dict(start_yr=t0, end_yr=t1, rate=rates / 1e6))
-        if events:
-            timeline = go.Figure()
-            timeline.add_scatter(
-                x=[start],
-                y=["Initial surface"],
-                mode="markers",
-                marker=dict(size=12),
-                showlegend=False,
-            )
-            for i, row in enumerate(history, 1):
-                timeline.add_scatter(
-                    x=[row["older_Ma"], row["younger_Ma"]],
-                    y=["Subsidence"] * 2,
-                    mode="lines+markers",
-                    line=dict(width=7),
-                    name=f"Interval {i}",
-                )
-            timeline.update_layout(
-                title="Structural events",
-                xaxis_title="Age (Ma)",
-                xaxis_autorange="reversed",
-                height=205,
-                margin=dict(t=40, b=35),
-                showlegend=False,
-            )
-            st.plotly_chart(timeline, key=key + "timeline")
-            e = events[sel]
-            kind = st.radio(
-                "Structural map",
-                ["Interval subsidence", "Evolved basement elevation"],
-                horizontal=True,
-                key=key + "mapkind",
-            )
-            displacement = e["rate"] * (e["end_yr"] - e["start_yr"])
-            if kind == "Interval subsidence":
-                values, title = displacement, "Interval subsidence (+ down)"
-            else:
-                values = z.copy()
-                for event in events:
-                    years = max(
-                        0.0, min(e["end_yr"], event["end_yr"]) - event["start_yr"]
-                    )
-                    values -= event["rate"] * years
-                title = f"Tectonic-only basement at {history[sel]['younger_Ma']:g} Ma (+ up)"
-            map_view(x, y, values, title, "m", key + "disp")
     with eustasy:
         sources = {
             **bundled_curves(),
@@ -658,6 +528,9 @@ def model_builder(key, output_editor):
             reference = np.array(
                 [[r["age_Ma"], r["level_m"]] for r in table], dtype=float
             ).reshape(-1, 2)
+        comparison = st.selectbox(
+            "Comparison curve", ["None", *sources], key=key + "compare_ref"
+        )
         offset = number("sea_level_m", "Sea-level offset (m)")
         cycles = edit_rows(
             "Superimposed cycles",
@@ -671,12 +544,232 @@ def model_builder(key, output_editor):
             fig.add_scatter(
                 x=start - curve[:, 0] / 1e6, y=levels, name=name, mode="lines"
             )
+        if comparison != "None":
+            other = load_reference(sources[comparison])
+            inside = other[(other[:, 0] >= end) & (other[:, 0] <= start)]
+            fig.add_scatter(
+                x=inside[:, 0],
+                y=inside[:, 1],
+                name=comparison,
+                mode="lines",
+                line_dash="dot",
+            )
+        for name, age in markers.items():
+            fig.add_vline(x=age, line_dash="dot", annotation_text=name)
         fig.update_layout(
             xaxis_title="Age (Ma)",
             xaxis_autorange="reversed",
             yaxis_title="Sea level (m)",
         )
         st.plotly_chart(fig, key=key + "seaplot")
+        with framework:
+            st.plotly_chart(fig,key=key+"agecurve")
+    with structure:
+        st.markdown("**Initial bathymetry and topography**")
+        dem_file = st.file_uploader(
+            "Initial surface (X, Y, vertical value in metres)",
+            type=["csv", "xyz", "txt"],
+            key=key + "dem",
+        )
+        if dem_file:
+            dem = read_numbers(dem_file.getvalue(), 3)
+            convention = st.radio(
+                "Initial surface values",
+                [
+                    "Elevation (positive up)",
+                    "Depth below starting sea level (positive down)",
+                ],
+                key=key + "bathsign",
+            )
+            if convention.startswith("Depth"):
+                dem[:,2]=curve[0,1]-dem[:,2]
+            xs, ys, order = regular_grid(dem)
+            dem = dem[order]
+            x, y, z = dem.T
+        else:
+            xs = cfg["origin_x"] + np.arange(cfg["nx"]) * cfg["spacing_m"]
+            ys = cfg["origin_y"] + np.arange(cfg["ny"]) * cfg["spacing_m"]
+            x, y = (a.ravel() for a in np.meshgrid(xs, ys))
+            cols = st.columns(4)
+            corners = [
+                col.number_input(f"{name} elevation (m)", value=v, key=key + name)
+                for col, name, v in zip(
+                    cols, ["SW", "SE", "NW", "NE"], [250.0, 250.0, -150.0, -150.0]
+                )
+            ]
+            rough = number("roughness_m", "Initial roughness (m)", min_value=0.0)
+            z = surface(x, y, *corners) + np.random.default_rng(cfg["seed"]).normal(
+                0, rough, len(x)
+            )
+        st.caption(
+            "Add local highs or depressions with a Gaussian radius in metres. Elevation is positive upward."
+        )
+        edits = edit_rows(
+            "Surface adjustments",
+            ["x_m", "y_m", "radius_m", "height_m"],
+            [],
+            key + "edits",
+        )
+        z = z.copy()
+        for e in edits:
+            if not np.isfinite(list(e.values())).all() or e["radius_m"] <= 0:
+                raise ValueError(
+                    "Surface adjustments need finite coordinates, height and a positive radius."
+                )
+            z += e["height_m"] * np.exp(
+                -((x - e["x_m"]) ** 2 + (y - e["y_m"]) ** 2) / (2 * e["radius_m"] ** 2)
+            )
+        z, bath_edits = map_editor(
+            z, xs, ys, key + "bathdrawing", "Edit initial surface on map", "m"
+        )
+        dem = np.column_stack((x, y, z))
+        domain.caption(
+            f"Active footprint: {len(xs)} × {len(ys)} nodes, "
+            f"E {xs[0]:g}–{xs[-1]:g} m, N {ys[0]:g}–{ys[-1]:g} m. "
+            f"Simulation duration: {duration:g} years."
+        )
+        with domain:
+            domain_map(xs, ys, key, assets, imported=bool(dem_file))
+        map_view(x, y, z, f"Initial surface at {start:g} Ma", "m", key + "bath")
+        st.markdown("**Subsidence history**")
+        method = st.radio(
+            "Structural forcing",
+            ["Interval rates", "Dated cumulative maps"],
+            horizontal=True,
+            key=key + "structmode",
+        )
+        depth_grids = depth_references(key, markers, assets)
+        if method == "Dated cumulative maps":
+            history, events = cumulative_history(key, start, end, xs, ys, assets)
+            interval_drawings = []
+            sel = (
+                st.selectbox(
+                    "Structural interval",
+                    range(len(events)),
+                    format_func=lambda i: (
+                        f"{history[i]['older_Ma']:g} to {history[i]['younger_Ma']:g} Ma"
+                    ),
+                    key=key + "cumevent",
+                )
+                if events
+                else None
+            )
+        else:
+            st.caption(
+                "Enter positive-down corner rates in m/Myr or reference an uploaded XYZ rate map by filename. Uncovered intervals have zero displacement."
+            )
+            uploads = st.file_uploader(
+                "Subsidence rate maps (X, Y, m/Myr)",
+                accept_multiple_files=True,
+                type=["csv", "xyz", "txt"],
+                key=key + "maps",
+            )
+            maps = {f.name: f for f in uploads}
+            cols = ["older_Ma", "younger_Ma", "SW", "SE", "NW", "NE", "map_file"]
+            history = edit_rows(
+                "Structural intervals",
+                cols,
+                [[start, end, 500.0, 500.0, 500.0, 500.0, ""]],
+                key + "history",
+            )
+            events = []
+            interval_drawings = []
+            sel = None
+            if history:
+                sel = st.selectbox(
+                    "Structural interval",
+                    range(len(history)),
+                    format_func=lambda i: (
+                        f"{history[i]['older_Ma']:g} → {history[i]['younger_Ma']:g} Ma"
+                    ),
+                    key=key + "event",
+                )
+            for index, row in enumerate(history):
+                t0, t1 = [round((start - row[c]) * 1e6, 8) for c in cols[:2]]
+                name = row["map_file"]
+                if pd.notna(name) and str(name).strip():
+                    if name not in maps:
+                        raise ValueError(f"Upload the subsidence map {name}.")
+                    a = read_numbers(maps[name].getvalue(), 3)
+                    _, _, order = regular_grid(a)
+                    if a.shape != dem.shape or not np.allclose(
+                        a[order, :2], dem[:, :2], rtol=0, atol=1e-6
+                    ):
+                        raise ValueError(
+                            f"{name} must match the initial surface XY nodes."
+                        )
+                    rates = a[order, 2]
+                else:
+                    rates = surface(x, y, *(row[c] for c in cols[2:6]))
+                rates, drawings = map_editor(
+                    rates,
+                    xs,
+                    ys,
+                    f"{key}tectonic:{t0}:{t1}",
+                    "Edit interval subsidence rate on map",
+                    "m/Myr",
+                    visible=index == sel,
+                )
+                interval_drawings.append(drawings)
+                events.append(dict(start_yr=t0, end_yr=t1, rate=rates / 1e6))
+        if events:
+            e = events[sel]
+            kind = st.radio(
+                "Structural map",
+                ["Interval subsidence", "Evolved basement elevation"],
+                horizontal=True,
+                key=key + "mapkind",
+            )
+            displacement = e["rate"] * (e["end_yr"] - e["start_yr"])
+            if kind == "Interval subsidence":
+                values, title = displacement, "Interval subsidence (+ down)"
+            else:
+                values = z.copy()
+                for event in events:
+                    years = max(
+                        0.0, min(e["end_yr"], event["end_yr"]) - event["start_yr"]
+                    )
+                    values -= event["rate"] * years
+                title = f"Tectonic-only basement at {history[sel]['younger_Ma']:g} Ma (+ up)"
+            map_view(x, y, values, title, "m", key + "disp")
+        triangle = go.Figure()
+        triangle.add_scatter(
+            x=[start, end, end, start], y=[0, 0, -1, 0], mode="lines", showlegend=False
+        )
+        triangle.add_scatter(
+            x=[start], y=[0], mode="markers", name="Initial bathymetry"
+        )
+        for name, age in markers.items():
+            triangle.add_scatter(
+                x=[age],
+                y=[0],
+                text=[name],
+                mode="markers",
+                showlegend=False,
+                hovertemplate="%{text} · %{x} Ma",
+            )
+        triangle.add_scatter(
+            x=[r["younger_Ma"] for r in history],
+            y=[(r["younger_Ma"] - start) / (start - end) for r in history],
+            mode="markers",
+            name="Subsidence",
+        )
+        triangle.add_scatter(
+            x=[end] * len(depth_grids),
+            y=[(r["age_Ma"] - start) / (start - end) for r in depth_grids],
+            text=[r["marker"] for r in depth_grids],
+            mode="markers",
+            name="Present-day depths",
+            hovertemplate="%{text}",
+        )
+        triangle.update_layout(
+            height=250,
+            xaxis_title="Geological age (Ma)",
+            xaxis_autorange="reversed",
+            yaxis_visible=False,
+            margin=dict(t=10, b=30),
+        )
+        st.plotly_chart(triangle,key=key+"timeline")
     with supply:
         fields = [
             "inlet",
@@ -771,7 +864,9 @@ def model_builder(key, output_editor):
                 + ("|".join(names) if inlet == "River mixtures" else ""),
                 start,
             )
+        river_recipes=[]
         if inlet == "River mixtures":
+            rows,river_recipes=distributed_rivers(rows,xs,ys,key)
             rows = mixed_sources(rows, classes)
         if rows:
             frame = pd.DataFrame(rows).drop_duplicates(["inlet", "x_m", "y_m"])
@@ -1123,16 +1218,26 @@ def model_builder(key, output_editor):
     if cfg.get("process_min_step_years",0) > process_step:
         raise ValueError(f"Minimum process step exceeds the effective maximum of {process_step:g} years.")
     metadata = dict(
-        history_fields=history_fields, history_shallow_m=history_depth, uncertainty_ranges_pct=ranges,
+        history_fields=history_fields,
+        history_shallow_m=history_depth,
+        uncertainty_ranges_pct=ranges,
         transport_regime=regime,
         flexure=flexure,
         substrate_map=resistance["recipe"] if resistance else None,
         start_Ma=start,
         markers=marker_rows,
+        picks=picks,
+        structural_method=method,
+        depth_grids=depth_grids,
+        river_intervals=river_recipes,
+        geological_assets=["geology/" + n for n in assets],
         end_Ma=end,
         reference=provenance,
         cycles=cycles,
         dem_source=dem_file.name if dem_file else "generated",
+        initial_vertical_convention=convention
+        if dem_file
+        else "Elevation (positive up)",
         surface_edits=edits,
         bathymetry_map_edits=bath_edits,
         subsidence_map_edits=interval_drawings,
@@ -1144,6 +1249,7 @@ def model_builder(key, output_editor):
         wave_settings=wave_settings,
     )
     design = dict(
+        geological_assets=assets,
         transport_regime=regime,
         sequence_bounds=sequence_bounds,
         flexure=flexure,

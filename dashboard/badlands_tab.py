@@ -162,7 +162,69 @@ def _model_workspace(project_dir, source_dir, root, load_dataframe, visualize, m
     runs = sorted((p for p in runs_root.glob("*") if (p / "model.xml").exists()), reverse=True)
     if not runs:
         return
+    if key + "pending_run_copy" in st.session_state:
+        st.session_state[key+"run"]=st.session_state.pop(key+"pending_run_copy")
     run = Path(st.selectbox("Run", [str(p) for p in runs], format_func=lambda p: Path(p).name, key=key + "run"))
+    if st.toggle("Inspect or copy selected model inputs", key=key + "inspect_inputs"):
+        import tempfile
+        from badlands_geological_setup import saved_inlet_totals
+        from badlands_study import FACTORS, available_factors, copy_inputs, prepare_case
+
+        totals = saved_inlet_totals(run)
+        if totals:
+            st.dataframe(totals, hide_index=True)
+            st.caption(
+                "Totals across native Badlands inlet locations in each active interval. Distributed supply is tracked separately."
+            )
+        settings = json.loads((run / "settings.json").read_text(encoding="utf-8"))
+        model = settings.get("model_builder", {})
+        if model.get("river_intervals"):
+            st.caption("Authored source intervals before scenario multipliers")
+            st.dataframe(model["river_intervals"], hide_index=True)
+        for ref in model.get("depth_grids", []):
+            path = (run / ref["asset"]).resolve()
+            if path.is_relative_to(run.resolve()) and path.is_file():
+                st.download_button(
+                    f"{ref['marker']} · present-day depth",
+                    path.read_bytes(),
+                    path.name,
+                    key=key + str(path),
+                )
+        factors = st.multiselect(
+            "Vary inputs in the copy",
+            available_factors(run),
+            format_func=lambda f: FACTORS[f][0],
+            key=key + str(run) + "copyfactors",
+        )
+        changes = {
+            f: st.number_input(
+                FACTORS[f][0] + " (% of selected run)",
+                min_value=0.01,
+                value=100.0,
+                key=key + str(run) + "copy" + f,
+            )
+            / 100
+            for f in factors
+        }
+        if st.button("Prepare model copy", key=key + "copyinputs"):
+            target = runs_root / (
+                "variant_" + datetime.now(UTC).strftime("%Y%m%dT%H%M%S_%fZ")
+            )
+            with tempfile.TemporaryDirectory(dir=runs_root) as tmp:
+                stage = Path(tmp)
+                copy_inputs(run.resolve(), stage / "baseline")
+                prepare_case(
+                    stage, dict(case=target.name, **changes), stage / "variant"
+                )
+                if not (stage / "variant/export_settings.json").exists():
+                    (stage / "variant/export_settings.json").write_text(
+                        json.dumps(
+                            {"filename": "badlands.grdecl", "facies_codes": [8, 4, 1]}
+                        )
+                    )
+                (stage / "variant").rename(target)
+            st.session_state[key + "pending_run_copy"] = str(target)
+            st.rerun()
     interval = 2 if read_status(run).get("status") in ACTIVE_STATUSES else None
     st.fragment(run_every=interval)(show_run_progress)(run, key + str(run))
     if (run / "export_settings.json").is_file() and read_status(run).get("status", "prepared") == "prepared" and not any(run.glob("output*")):

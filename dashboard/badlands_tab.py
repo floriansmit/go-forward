@@ -213,7 +213,7 @@ def _model_workspace(project_dir, source_dir, root, load_dataframe, visualize, m
             from badlands_comparison import compare_snapshot
             try:
                 settings = json.loads((run / "settings.json").read_text(encoding="utf-8")) if source in files else {}
-                compare_snapshot(source, key+str(source), saved_options, settings)
+                compare_snapshot(source, key+str(source), saved_options, settings, source_dir / "facies_config.json")
             except (OSError, ValueError, KeyError) as exc:
                 st.error(str(exc))
     exports = sorted((run / "grdecl").glob("*.grdecl"))
@@ -241,6 +241,10 @@ def _model_workspace(project_dir, source_dir, root, load_dataframe, visualize, m
                 st.error(str(exc))
         with st.expander("Export provenance"):
             st.json(json.loads(selected.with_suffix(".badlands.json").read_text(encoding="utf-8")))
+        if load_dataframe is None:
+            if st.button("Open grid in PyVista", key=key + "open_pyvista"):
+                visualize(selected)
+            return
         with st.expander("Model preview"):
             if st.checkbox("Show model", key=key + "preview"):
                 df = load_dataframe(str(selected), max_rows)

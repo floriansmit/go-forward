@@ -1,6 +1,7 @@
 """Observed seismic isopachs and vertical well-log ties for a selected snapshot."""
 
 import io
+import json
 
 import h5py
 import numpy as np
@@ -10,6 +11,7 @@ import streamlit as st
 
 from badlands_calibration import sample_xy, strat_axes, well_trace
 from badlands_design import read_numbers
+from badlands_las_facies import LEGEND, REGIONAL, detailed_curve, regional_curve, model_codes, regional_model_codes
 
 
 def residuals(table, key, categorical=False):
@@ -33,7 +35,7 @@ def residuals(table, key, categorical=False):
     )
 
 
-def compare_snapshot(path, key, defaults, settings=None):
+def compare_snapshot(path, key, defaults, settings=None, facies_config=None):
     with h5py.File(path) as h:
         axes = strat_axes(h)
         xs, ys, order = axes
@@ -129,6 +131,8 @@ def compare_snapshot(path, key, defaults, settings=None):
             )
             if not f:
                 return
+            descriptions = {}
+            well_name = ""
             if f.name.lower().endswith(".las"):
                 import lasio
 
@@ -136,6 +140,9 @@ def compare_snapshot(path, key, defaults, settings=None):
                     io.StringIO(f.getvalue().decode("utf-8-sig", errors="replace"))
                 )
                 frame = log.df().reset_index()
+                descriptions = {curve.mnemonic: curve.descr for curve in log.curves}
+                if "WELL" in log.well:
+                    well_name = str(log.well["WELL"].value).strip()
             else:
                 frame = pd.read_csv(io.BytesIO(f.getvalue()))
             if len(frame.columns) < 2:
@@ -161,6 +168,12 @@ def compare_snapshot(path, key, defaults, settings=None):
                 value=float(defaults.get("datum_elevation_m", 0)),
                 key=key + "wdatum",
             )
+            detailed = detailed_curve(vcol, descriptions.get(vcol, ""))
+            regional = regional_curve(vcol, descriptions.get(vcol, ""))
+            generic_facies = "facies" in (str(vcol) + descriptions.get(vcol, "")).lower()
+            if generic_facies and not detailed and not regional and well_name:
+                detailed = "stenlille" in well_name.lower()
+                regional = not detailed
             prop = st.selectbox(
                 "Compare with",
                 [
@@ -168,7 +181,7 @@ def compare_snapshot(path, key, defaults, settings=None):
                     "Environmental facies",
                     "Gamma ray from environmental facies",
                 ],
-                key=key + "prop",
+                index=int(detailed or regional), key=key + "prop" + str(vcol),
             )
             depth = pd.to_numeric(frame[dcol], errors="coerce").to_numpy(
                 dtype=float
@@ -205,13 +218,36 @@ def compare_snapshot(path, key, defaults, settings=None):
                 .replace([np.inf, -np.inf], np.nan)
                 .sort_values("depth_m")
             )
+            template = "Model codes"
+            if prop == "Environmental facies":
+                template = st.selectbox("Observed facies dictionary", ["Model codes", "Stenlille detailed", "Regional"],
+                                        index=2 if regional else int(detailed), key=key+"laslegend"+str(vcol),
+                                        help="Select the Petrel dictionary used when the LAS was exported. The same number has different meanings in each dictionary.")
+            if template != "Model codes":
+                names = json.loads(facies_config.read_text(encoding="utf-8")).get("facies_names", {}) if facies_config and facies_config.exists() else {}
+                legend = REGIONAL if template == "Regional" else LEGEND
+                mapping = (regional_model_codes(names) if template == "Regional" else
+                           {model: las for las, model in model_codes(names).items()})
+                table["LAS code"] = table.observed
+                table["LAS facies"] = table.observed.map({k: v[0] for k, v in legend.items()})
+                table["Model code"] = table.modelled
+                table["modelled"] = table.modelled.map(mapping)
+                table["observed"] = table.observed.where(table.observed.isin(set(legend) - {9}))
+                legend_table = pd.DataFrame([{"LAS code": k, "Facies": name,
+                                              "Model equivalents": ", ".join(str(m) for m, equivalent in mapping.items() if equivalent == k),
+                                              "Colour": colour} for k, (name, colour) in legend.items()])
+                with st.expander("Petrel facies legend and model equivalents", expanded=True):
+                    st.dataframe(legend_table.style.map(lambda c: f"background-color: {c}", subset=["Colour"]), hide_index=True)
+                    st.caption("Model predictions are plotted in LAS codes. Regional FA1, FA2 and FA3 include their lettered subdivisions. None, unknown LAS codes and unmapped model predictions are excluded from the match percentage.")
             fig = go.Figure()
             for col in ["observed", "modelled"]:
                 fig.add_scatter(
                     x=table[col],
                     y=table.depth_m,
                     name=col.title(),
-                    mode="lines+markers",
+                    mode="markers" if template != "Model codes" else "lines+markers",
+                    **({"marker": {"color": [legend[v][1] if v in legend else "#aaaaaa" for v in table[col]]},
+                        "text": [legend[v][0] if v in legend else "" for v in table[col]]} if template != "Model codes" else {}),
                 )
             fig.update_layout(
                 xaxis_title=prop,

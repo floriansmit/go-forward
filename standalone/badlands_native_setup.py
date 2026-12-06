@@ -45,6 +45,7 @@ class ModelEditor(W.QWidget):
         layout.addWidget(self.tabs)
         self.fields = {}
         domain = self.page("Domain")
+        structural_inputs = W.QFormLayout()
         for key, title, low, high, decimals, hint in [
             (
                 "nx",
@@ -95,7 +96,8 @@ class ModelEditor(W.QWidget):
                 "Standard deviation of the initial terrain perturbation.",
             ),
         ]:
-            self.field(domain, key, title, low, high, decimals, hint)
+            form = domain if key in ("nx", "ny", "spacing_m") else structural_inputs
+            self.field(form, key, title, low, high, decimals, hint)
         for axis in ("x", "y"):
             self.field(
                 domain,
@@ -110,7 +112,8 @@ class ModelEditor(W.QWidget):
         self.dem.setPlaceholderText("Use synthetic slope")
         browse = W.QPushButton("Import XYZ terrain…")
         browse.clicked.connect(self.pick_dem)
-        domain.addRow(browse, self.dem)
+        self.terrain_picker = browse
+        structural_inputs.addRow(browse, self.dem)
         time = self.page("Simulation")
         for key, title, hint in [
             (
@@ -191,7 +194,8 @@ class ModelEditor(W.QWidget):
                 "Controls diffusive sediment transport below sea level.",
             ),
         ]:
-            self.field(forcing, key, title, low, high, decimals, hint)
+            form = structural_inputs if key == "subsidence_m_year" else forcing
+            self.field(form, key, title, low, high, decimals, hint)
         self.curve = W.QComboBox()
         self.curve.addItems(["Constant", *bundled_curves()])
         self.age = number(205.9, 0, 4600, 8)
@@ -229,7 +233,8 @@ class ModelEditor(W.QWidget):
         self.inlets.setPlaceholderText("Optional river-source schedule CSV")
         pick = W.QPushButton("Import river sources…")
         pick.clicked.connect(self.pick_sources)
-        sediment.addRow(pick, self.inlets)
+        self.supply_import = W.QFormLayout()
+        self.supply_import.addRow(pick, self.inlets)
         self.inlets.setToolTip(
             "Columns: class, x_m, y_m, start_yr, end_yr, water_m3_yr and load_Mt_yr."
         )
@@ -239,13 +244,14 @@ class ModelEditor(W.QWidget):
         )
         pick_map = W.QPushButton("Import subsidence map…")
         pick_map.clicked.connect(self.pick_submap)
-        domain.addRow(pick_map, self.submap)
+        self.submap_picker = pick_map
+        structural_inputs.addRow(pick_map, self.submap)
         self.script = W.QPlainTextEdit()
         self.script.setPlaceholderText(
             "One exported property per line, e.g.\nNETSED = BDLTHICK * BDLP1 / 100"
         )
         self.tabs.addTab(self.script, "Property calculator")
-        self.geology = Geology(self, domain)
+        self.geology = Geology(self, domain, structural_inputs)
         self.prepare = W.QPushButton("Prepare new model")
         layout.addWidget(self.prepare)
 

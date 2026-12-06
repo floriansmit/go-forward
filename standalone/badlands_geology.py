@@ -166,7 +166,7 @@ def tab(tabs, title):
 
 
 class Geology:
-    def __init__(self, editor, domain):
+    def __init__(self, editor, domain, structural_inputs):
         self.editor = editor
         self.overlays = []
         self.class_names = []
@@ -226,6 +226,14 @@ class Geology:
         structural.addWidget(
             W.QLabel("Initial surface uses the domain terrain (elevation positive up).")
         )
+        options = W.QPushButton("Initial terrain and background subsidence")
+        options.setCheckable(True)
+        structural.addWidget(options)
+        self.terrain_options = W.QWidget()
+        self.terrain_options.setLayout(structural_inputs)
+        self.terrain_options.hide()
+        options.toggled.connect(self.terrain_options.setVisible)
+        structural.addWidget(self.terrain_options)
         self.triangle = canvas(structural)
         self.triangle.mpl_connect("pick_event", self.select_structural_map)
         bath = W.QPushButton(
@@ -289,6 +297,7 @@ class Geology:
         self.supply_note = note
         note.setWordWrap(True)
         supply.addWidget(note)
+        supply.addLayout(editor.supply_import)
         self.supply = Rows(
             [
                 "River",
@@ -302,8 +311,28 @@ class Geology:
             "interval",
             self.new_source,
         )
+        self.summary_mode = W.QCheckBox("Show interval totals")
+        self.summary_mode.toggled.connect(self.toggle_supply_summary)
+        supply.addWidget(self.summary_mode)
+        self.totals = W.QTableWidget(0, 5)
+        self.totals.setHorizontalHeaderLabels(
+            [
+                "Older (Ma)",
+                "Younger (Ma)",
+                "Inlet locations",
+                "Water (m³/s)",
+                "Sediment (Mt/yr)",
+            ]
+        )
+        self.totals.setEditTriggers(W.QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.totals.horizontalHeader().setSectionResizeMode(
+            W.QHeaderView.ResizeMode.Stretch
+        )
+        self.totals.hide()
+        supply.addWidget(self.totals)
         supply.addWidget(self.supply)
-        supply.addWidget(W.QLabel("Selected interval · sediment mixture by mass (%)"))
+        self.mix_title = W.QLabel("Selected interval · sediment mixture by mass (%)")
+        supply.addWidget(self.mix_title)
         self.mixture = W.QTableWidget(1, 0)
         self.mixture.setMaximumHeight(65)
         self.mixture.verticalHeader().hide()
@@ -339,6 +368,50 @@ class Geology:
         editor.dem.editingFinished.connect(self.refresh)
         self.refresh()
 
+    def toggle_supply_summary(self, checked):
+        if checked:
+            try:
+                rows = [
+                    (
+                        float(r[1]),
+                        float(r[2]),
+                        (float(r[3]), float(r[4])),
+                        float(r[5]),
+                        float(r[6]),
+                    )
+                    for r in self.supply.rows()
+                ]
+            except ValueError:
+                self.summary_mode.setChecked(False)
+                W.QMessageBox.warning(
+                    self.editor,
+                    "Interval totals",
+                    "Complete the ages, coordinates, discharge and load before viewing totals.",
+                )
+                return
+            ages = sorted({age for row in rows for age in row[:2]}, reverse=True)
+            self.totals.setRowCount(0)
+            for older, younger in zip(ages, ages[1:]):
+                active = [row for row in rows if row[0] >= older and row[1] <= younger]
+                if not active:
+                    continue
+                i = self.totals.rowCount()
+                self.totals.insertRow(i)
+                for j, v in enumerate(
+                    (
+                        older,
+                        younger,
+                        len({r[2] for r in active}),
+                        sum(r[3] for r in active),
+                        sum(r[4] for r in active),
+                    )
+                ):
+                    self.totals.setItem(i, j, W.QTableWidgetItem(f"{v:.10g}"))
+        for widget in (self.supply, self.mix_title, self.mixture, self.place_river):
+            widget.setVisible(not checked)
+        self.totals.setVisible(checked)
+        self.refresh()
+
     def show_mixture(self):
         if self.loading:
             return
@@ -370,7 +443,12 @@ class Geology:
 
     def move_river(self, event):
         i = self.supply.table.currentRow()
-        if event.inaxes and self.place_river.isChecked() and i >= 0:
+        if (
+            event.inaxes
+            and not self.summary_mode.isChecked()
+            and self.place_river.isChecked()
+            and i >= 0
+        ):
             for col, v in ((3, event.xdata), (4, event.ydata)):
                 self.supply.table.setItem(i, col, W.QTableWidgetItem(f"{v:.3f}"))
 
@@ -384,11 +462,11 @@ class Geology:
             points = np.array(list(sites))
             ax.scatter(*points.T, c="#bb641f", s=18)
         idx = self.supply.table.currentRow()
-        if idx >= 0:
+        if idx >= 0 and not self.summary_mode.isChecked():
             r = self.supply.rows()[idx]
             if r[3] and r[4]:
                 ax.annotate(r[0], (float(r[3]), float(r[4])), weight="bold")
-        ax.set_title(f"{len(sites)} river locations")
+        ax.set_title(f"{len(sites)} inlet locations")
 
     def pick_bathymetry(self):
         path, _ = W.QFileDialog.getOpenFileName(

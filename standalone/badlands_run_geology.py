@@ -111,9 +111,12 @@ class RunGeology(ModelEditor):
         ):
             self.fields[key].setEnabled(False)
         self.dem.setReadOnly(True)
-        self.tabs.widget(0).layout().labelForField(self.dem).setEnabled(False)
+        self.terrain_picker.setEnabled(False)
+        self.fields["subsidence_m_year"].setEnabled(False)
+        self.inlets.setReadOnly(True)
+        self.supply_import.labelForField(self.inlets).setEnabled(False)
         self.submap.setReadOnly(True)
-        self.tabs.widget(0).layout().labelForField(self.submap).setEnabled(False)
+        self.submap_picker.setEnabled(False)
         self.age.setEnabled(False)
         geo.place_domain.setEnabled(False)
         if (
@@ -143,8 +146,9 @@ class RunGeology(ModelEditor):
             self.load_rivers(old)
         if (folder / "supply.npz").exists():
             geo.supply_note.setText(
-                "This run also has a distributed sediment supply grid. The table edits the native river inlets. The distributed supply grid is copied into each variant."
+                "Totals sum point inlets across the boundary for each interval. Clear “Show interval totals” to edit the inlet schedule. This run also includes a separate distributed sediment supply grid."
             )
+        geo.summary_mode.setChecked(geo.supply.table.rowCount() > 25)
         self.initial = self.state()
         geo.loading = False
         geo.refresh()
@@ -193,7 +197,7 @@ class RunGeology(ModelEditor):
             )
         positions = {}
         for (x, y, start, end), records_at_site in records.items():
-            name = positions.setdefault((x, y), f"River {len(positions) + 1}")
+            name = positions.setdefault((x, y), f"Inlet {len(positions) + 1}")
             water = sum(r[1] for r in records_at_site)
             mass = sum(r[2] for r in records_at_site)
             shares = np.zeros(len(names))

@@ -11,30 +11,42 @@ from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
 from run_badlands_fsm import read_status
 
 ROLE = C.Qt.ItemDataRole.UserRole
+EDITOR_PAGES = {
+    "Model domain": 0,
+    "Simulation parameters": 1,
+    "Transport": 2,
+    "Sediment classes": 3,
+    "Property calculator": 4,
+    "Age framework": 5,
+    "Structural evolution": 6,
+    "Eustasy": 7,
+    "Sediment supply": 8,
+}
 SETUP = [
     "Model domain",
-    "Simulation timing",
-    "Forcing and transport",
-    "Sediment classes",
-    "Property calculator",
     "Age framework",
+    "Sediment classes",
     "Structural evolution",
     "Eustasy",
     "Sediment supply",
+    "Transport",
+    "Uncertainty and risk",
+    "Simulation parameters",
+    "Run model",
 ]
-POST = ["Open results", "Calibration", "3D viewer"]
+POST = ["Open results", "Calibration", "3D viewer", "Property calculator"]
 ICONS = {
     "Model domain": '<path d="m3 7 6-3 6 3 6-3v13l-6 3-6-3-6 3z M9 4v13m6-10v13"/>',
-    "Simulation timing": '<circle cx="12" cy="12" r="8"/><path d="M12 7v5l4 2"/>',
-    "Forcing and transport": '<path d="M2 9q3-5 7 0t7 0 6 0M2 15q3-5 7 0t7 0 6 0"/>',
+    "Simulation parameters": '<circle cx="12" cy="12" r="8"/><path d="M12 7v5l4 2"/>',
+    "Transport": '<path d="M2 9q3-5 7 0t7 0 6 0M2 15q3-5 7 0t7 0 6 0"/>',
     "Sediment classes": '<path d="m3 8 9-5 9 5-9 5z M3 12l9 5 9-5 M3 16l9 5 9-5"/>',
     "Property calculator": '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 7h8m-8 5h2m4 0h2m-8 4h2m4 0h2"/>',
-    "Sensitivity and risk": '<path d="M3 19h18M5 16v-5m5 5V6m5 10V9m5 7V4"/>',
+    "Uncertainty and risk": '<path d="M3 19h18M5 16v-5m5 5V6m5 10V9m5 7V4"/>',
     "Age framework": '<path d="M5 3v18m0-14h14M5 12h10M5 17h13"/>',
     "Structural evolution": '<path d="M3 4h18v16z M8 4v5m6-5v10"/>',
     "Eustasy": '<path d="M2 14q4-14 8-3t8 0l4-5"/>',
     "Sediment supply": '<path d="m3 4 7 8 11 7M14 3l-4 9m11 7-6 1m6-1-2-5"/>',
-    "Run control": '<path d="m7 4 13 8-13 8z"/>',
+    "Run model": '<path d="m7 4 13 8-13 8z"/>',
     "Open results": '<path d="M3 18V5h6l2 3h10v3M3 19l3-8h16l-3 8z"/>',
     "Calibration": '<path d="M5 3v18m6-18v18m4-17 4 4-5 4 6 3-4 5"/>',
     "3D viewer": '<path d="m3 7 9-5 9 5v10l-9 5-9-5z M3 7l9 5 9-5m-9 5v10"/>',
@@ -42,8 +54,16 @@ ICONS = {
 SECTIONS = [
     {"grid"},
     {"time", "strata"},
-    {"sea", "precipitation", "tectonic", "creep", "sp_law", "wave", "flexure"},
-    {"rivers", "erocoeff", "sedfluxfunction", "rocktype", "erocoeffs"},
+    {
+        "precipitation",
+        "creep",
+        "sp_law",
+        "wave",
+        "waveglobal",
+        "flexure",
+        "sedfluxfunction",
+    },
+    {"erocoeff", "rocktype", "erocoeffs"},
 ]
 # Scalar controls that can be changed directly without regenerating input maps or budgets.
 EDITABLE = {
@@ -252,10 +272,7 @@ class PreparedInputs(W.QWidget):
                 g
                 for g in self.xml.getroot()
                 if g.tag in SECTIONS[index]
-                or (
-                    index == 3
-                    and any(token in g.tag for token in ("ero", "sed", "rock"))
-                )
+                or (index == 3 and any(token in g.tag for token in ("ero", "rock")))
             ]
             self.groups = groups
             section_bytes = b"".join(ET.tostring(g) for g in groups)

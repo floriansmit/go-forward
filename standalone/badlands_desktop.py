@@ -15,6 +15,7 @@ from PySide6 import QtCore as C, QtWidgets as W
 import numpy as np
 from badlands_navigation import (
     SETUP,
+    EDITOR_PAGES,
     POST,
     ROLE,
     PreparedInputs,
@@ -115,7 +116,7 @@ class Studio(W.QMainWindow):
             buttons.addWidget(button)
             self.run_actions.append(button)
         self.navigator = W.QTabWidget()
-        self.setup_list = workflow_list([*SETUP, "Sensitivity and risk", "Run control"])
+        self.setup_list = workflow_list(SETUP)
         self.post_list = workflow_list(POST)
         for name, widget in [
             ("Model setup", self.setup_list),
@@ -272,8 +273,8 @@ class Studio(W.QMainWindow):
             return
         title = item.text()
         self.heading.setText(title)
-        if title in SETUP:
-            idx = SETUP.index(title)
+        if title in EDITOR_PAGES:
+            idx = EDITOR_PAGES[title]
             if self.focus and (self.focus / "model.xml").is_file():
                 if idx in (0, 5, 6, 7, 8):
                     if (
@@ -303,9 +304,9 @@ class Studio(W.QMainWindow):
             else:
                 self.editor.tabs.setCurrentIndex(idx)
                 page = self.editor
-        elif title == "Sensitivity and risk":
+        elif title == "Uncertainty and risk":
             page = self.study
-        elif title == "Run control":
+        elif title == "Run model":
             page = self.monitor
         elif title == "Open results":
             self.list_results()
@@ -405,7 +406,7 @@ class Studio(W.QMainWindow):
         self.last_state = None
         self.show_status()
         if context and context.data(0, ROLE)[0] == "study":
-            self.route(0, len(SETUP) + 1)
+            self.route(0, SETUP.index("Run model"))
         else:
             self.navigate()
 
@@ -451,10 +452,10 @@ class Studio(W.QMainWindow):
         if not editable(self.focus) or self.focus in self.jobs:
             if not self.copy_run():
                 return
-        self.route(0, 1)
+        self.route(0, SETUP.index("Simulation parameters"))
 
     def start_selected(self):
-        self.route(0, len(SETUP) + 1)
+        self.route(0, SETUP.index("Run model"))
         self.run_selected()
 
     def tree_menu(self, point):
@@ -529,11 +530,11 @@ class Studio(W.QMainWindow):
 
     def prepare_variant(self):
         self.refresh(self.geologic_run.save(self.workspace / "runs"))
-        self.route(0, len(SETUP) + 1)
+        self.route(0, SETUP.index("Run model"))
 
     def prepare(self):
         self.refresh(self.editor.save(self.workspace / "runs"))
-        self.route(0, len(SETUP) + 1)
+        self.route(0, SETUP.index("Run model"))
 
     def solver_settings(self):
         dialog = W.QDialog(self)
@@ -652,7 +653,11 @@ class Studio(W.QMainWindow):
         self.prepared.remember()
         for path, idx in self.prepared.drafts:
             if path == folder:
-                self.route(0, idx)
+                title = next(name for name, page in EDITOR_PAGES.items() if page == idx)
+                if title in POST:
+                    self.route(1, POST.index(title))
+                else:
+                    self.route(0, SETUP.index(title))
                 raise ValueError("Save your changes to this run before launching it.")
         if not folder or not (folder / "model.xml").is_file():
             raise ValueError("Select a prepared model.")

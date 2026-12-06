@@ -53,15 +53,16 @@ def main() -> None:
             return initialize(*args, **kwargs)
 
         plate.initialize = initialize_load
+    settings = Path("settings.json")
+    config = json.loads(settings.read_text(encoding="utf-8")) if settings.exists() else {}
+    builder = config.get("model_builder", {})
     if getattr(model,"straTIN",None) is not None:
         from badlands_class_transport import configure_classes
-        settings = Path("settings.json")
-        config = json.loads(settings.read_text(encoding="utf-8")) if settings.exists() else {}
-        configure_classes(model, config.get("model_builder",{}).get("classes",[]))
+        configure_classes(model, builder.get("classes",[]))
     from badlands_layer_flow import normalize_inlets, record_layer_flow
     if model.input.riverNb and importlib.metadata.version("badlands") == "2.3.1":
         normalize_inlets(model)
-    with record_layer_flow(model) as steps:
+    with record_layer_flow(model, builder.get("history_fields", []), builder.get("history_shallow_m", 10.)) as steps:
         run_through_final_interval(model)
     Path("runtime.json").write_text(json.dumps({
         "python": platform.python_version(), "badlands": importlib.metadata.version("badlands"),

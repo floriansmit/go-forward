@@ -55,13 +55,14 @@ def export_composition(source, props, thick, layers, order, shape):
 
 
 def export_flow(source, props, thick, layers, order, shape):
-    from badlands_layer_flow import FLOW_FIELDS
+    from badlands_layer_flow import FLOW_FIELDS, HISTORY_FIELDS
 
     with h5py.File(source, "r") as h:
         if "fluvialHistory" not in h:
             return {}
         group = h["fluvialHistory"]
-        for key in FLOW_FIELDS:
+        fields = {**FLOW_FIELDS, **{k: v for k,v in HISTORY_FIELDS.items() if k in group}}
+        for key in fields:
             if key not in group or group[key].shape != thick.shape:
                 raise ValueError("Incomplete fluvial layer history.")
             props[key] = []
@@ -74,4 +75,4 @@ def export_flow(source, props, thick, layers, order, shape):
                     corner_sum(valid.astype(float)) == 4, corner_sum(values) / 4, -1.0
                 )
                 props[key].extend(cell.ravel())
-        return FLOW_FIELDS.copy()
+        return fields

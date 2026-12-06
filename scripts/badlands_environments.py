@@ -79,3 +79,25 @@ def environments(props, active, rules, fallback):
         result[match] = r["code"]
         remaining &= ~match
     return np.where(active, result, 0), definitions
+
+def property_script(text, fields, shape):
+    """Evaluate ordered GRDECL assignments using the facies calculator's arithmetic."""
+    available = dict(fields)
+    outputs = {}
+    reserved = {"ACTNUM", "FACIES", "COORD", "ZCORN", "SPECGRID", "MAPAXES",
+                "GRIDUNIT", "MAPUNITS", "INCLUDE", "END", "ECHO", "NOECHO"}
+    for i, line in enumerate(text.splitlines(), 1):
+        content = line.partition("#")[0].strip()
+        if not content:
+            continue
+        name, sep, formula = content.partition("=")
+        name = name.strip()
+        if (not sep or not re.fullmatch(r"[A-Z][A-Z0-9_]{0,7}", name)
+                or name in available or name in reserved or name.startswith("BDL")):
+            raise ValueError(f"Script line {i}: choose a unique uppercase property name of 1–8 characters outside the BDL namespace.")
+        try:
+            available[name] = expression(formula, available, shape)
+        except ValueError as exc:
+            raise ValueError(f"Script line {i} ({name}): {exc}") from exc
+        outputs[name] = available[name]
+    return outputs

@@ -101,3 +101,28 @@ def test_dashboard_flow_map_and_rules(tmp_path, stratal_snapshot, monkeypatch):
     assert set(FLOW_FIELDS.values()).issubset(prop.options)
     prop.set_value("BDLQW").run()
     assert not app.exception
+
+def test_selected_histories_use_time_and_deposit_weights(tmp_path):
+    xy = np.array([[0,0],[1,0],[0,1],[1,1]], float)
+    def write(i):
+        with h5py.File(tmp_path/f"sed.time{i}.hdf5","w") as h:
+            h["layThick"] = np.ones((4,1))
+    strata = SimpleNamespace(xyi=xy,ids=np.arange(4),tree=cKDTree(xy),searchpts=4,step=0,
+                             h5file="sed.time",folder=tmp_path,write_hdf5_stratal=write)
+    def compute(dt, gross):
+        return dt,None,np.zeros((4,1)),np.array([[gross],[gross],[gross],[0.]]),None
+    flow = SimpleNamespace(spl=True,compute_sedflux=compute,sedload=np.ones(4))
+    model = SimpleNamespace(strata=strata,flow=flow,force=SimpleNamespace(sealevel=0.))
+    from badlands_layer_flow import HISTORY_FIELDS
+    with record_layer_flow(model, list(HISTORY_FIELDS), 10.):
+        for years, z, q, gross in [(1.,-5.,8.,9.),(3.,1.,2.,1.)]:
+            model.elevation=np.full(4,z)
+            flow.discharge=np.full(4,q*SECONDS_PER_YEAR)
+            flow.compute_sedflux(years,gross)
+        strata.write_hdf5_stratal(1)
+    with h5py.File(tmp_path/"sed.time1.hdf5") as h:
+        g=h["fluvialHistory"]
+        np.testing.assert_allclose(g["BDLEXPOS"][:],75)
+        np.testing.assert_allclose(g["BDLSHAL"][:],25)
+        np.testing.assert_allclose(g["BDLQMAX"][:],8)
+        np.testing.assert_allclose(g["BDLDEPSH"][:,0],[90,90,90,-1])

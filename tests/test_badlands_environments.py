@@ -133,3 +133,20 @@ def test_class_diffusion_across_shoreline():
     np.testing.assert_allclose(-ero, [[2, 1], [1, 4]])
     np.testing.assert_allclose((ero + dep).sum(axis=0), 0)
     np.testing.assert_allclose(total, [2, -2])
+
+def test_calculation_script_export_and_missing_data(stratal_snapshot, tmp_path):
+    import pytest
+    from badlands_environments import MISSING
+    tracked_snapshot(stratal_snapshot)
+    target=tmp_path/"scripted.grdecl"
+    manifest=export_grdecl(stratal_snapshot,target,calculation_script="FRAC = BDLP1 / 100\nNET = BDLTHICK * FRAC")
+    assert manifest["calculated_properties"]==["FRAC","NET"]
+    _,active,props,_=read_result(target)
+    ok=active & (props["BDLP1"]>=0)
+    np.testing.assert_allclose(props["NET"][ok],(props["BDLTHICK"]*props["BDLP1"]/100)[ok])
+    np.testing.assert_allclose(props["NET"][~ok],MISSING)
+    assert np.isclose(manifest["calculated_volume_weighted_means"]["NET"],
+                      np.average(props["NET"][ok],weights=props["BDLTHICK"][ok]))
+    with pytest.raises(ValueError,match="line 1"):
+        export_grdecl(stratal_snapshot,tmp_path/"bad.grdecl",calculation_script="X = NONEXIST")
+    assert not (tmp_path/"bad.grdecl").exists()

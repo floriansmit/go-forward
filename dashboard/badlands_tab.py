@@ -119,6 +119,17 @@ def render_badlands_tab(project_dir, source_dir, root, load_dataframe, visualize
             external = {"backend": "wsl" if mode == "External WSL" else "python", "python": python, "distribution": distro}
         allow_repair = st.checkbox("Allow managed runtime repair downloads", key=key + "repair") if installed else False
 
+    model_tab, risk_tab = st.tabs(["Model setup and results", "Uncertainty and risk analysis"], key=key+"workspace")
+    with risk_tab:
+        from badlands_study_panel import study_panel
+        study_panel(project_dir, root, runs, external, allow_repair, installed, key+"study::")
+    with model_tab:
+        _model_workspace(project_dir, source_dir, root, load_dataframe, visualize, max_rows,
+                         key, runs_root, busy, installed, allow_repair, external)
+
+
+def _model_workspace(project_dir, source_dir, root, load_dataframe, visualize, max_rows,
+                     key, runs_root, busy, installed, allow_repair, external):
     from badlands_builder import model_builder
     try:
         run_name, cfg, dem, design, options = model_builder(key, lambda: export_controls(source_dir, key))
@@ -126,8 +137,8 @@ def render_badlands_tab(project_dir, source_dir, root, load_dataframe, visualize
     except (ValueError, TypeError, OSError) as exc:
         st.error(str(exc))
         valid = False
+    consent = st.checkbox("Allow the one-time solver download and managed Linux installation (internet and several GB of disk space required)", key=key + "consent") if not installed and external is None else False
     with st.form(key + "setup", border=False):
-        consent = st.checkbox("Allow the one-time solver download and managed Linux installation (internet and several GB of disk space required)", key=key + "consent") if not installed and external is None else False
         execute = st.form_submit_button("Run simulation", icon=":material/play_arrow:", type="primary", disabled=busy or not valid)
         prepare = st.form_submit_button("Prepare run", icon=":material/save:", disabled=busy or not valid)
     if execute or prepare:
@@ -141,6 +152,7 @@ def render_badlands_tab(project_dir, source_dir, root, load_dataframe, visualize
             prepare_run(run, cfg, dem, design=design)
             (run / "export_settings.json").write_text(json.dumps({"filename": run_name + ".grdecl", **options}, indent=2), encoding="utf-8")
             st.session_state[key + "run"] = str(run)
+            st.session_state[key + "study::pending_base"] = run
             if execute:
                 launch_pipeline(run, root, consent or allow_repair, external)
             st.rerun()
@@ -153,6 +165,14 @@ def render_badlands_tab(project_dir, source_dir, root, load_dataframe, visualize
     run = Path(st.selectbox("Run", [str(p) for p in runs], format_func=lambda p: Path(p).name, key=key + "run"))
     interval = 2 if read_status(run).get("status") in ACTIVE_STATUSES else None
     st.fragment(run_every=interval)(show_run_progress)(run, key + str(run))
+    if (run / "export_settings.json").is_file() and read_status(run).get("status", "prepared") == "prepared" and not any(run.glob("output*")):
+        if st.button("Run this prepared model", key=key+"execute_prepared", disabled=busy,
+                     help="Uses the inputs, output properties and calculations saved for the selected run."):
+            if external is None and not installed and not consent:
+                st.error("Approve solver setup or select an installed external solver before launching.")
+            else:
+                launch_pipeline(run, root, consent or allow_repair, external)
+                st.rerun()
     retryable = read_status(run).get("status") == "failed" and (run / "execution_settings.json").exists() and not any(run.glob("output*")) and not (run / "model_pid.json").exists()
     if retryable and st.button("Retry simulation", icon=":material/replay:", key=key + "retry", disabled=busy):
         try:
@@ -175,6 +195,9 @@ def render_badlands_tab(project_dir, source_dir, root, load_dataframe, visualize
         filename = st.text_input("GRDECL filename", "badlands_fsm.grdecl", key=key + "filename")
         saved_options = json.loads((run / "export_settings.json").read_text(encoding="utf-8")) if (run / "export_settings.json").exists() else {}
         manual_options = export_controls(source_dir, key + str(run) + "::manual::", saved_options)
+        manual_options["calculation_script"] = st.text_area("Post-export property calculations",
+            saved_options.get("calculation_script", ""), key=key+str(run)+"manual_script",
+            help="Use one uppercase NAME = arithmetic formula per line. Calculations run on the selected snapshot before writing the new grid.")
         if st.button("Export GRDECL", icon=":material/file_export:", key=key + "manual_export", disabled=source is None or busy):
             try:
                 if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*\.grdecl", filename):

@@ -106,8 +106,11 @@ def _write_run(run_dir, settings, dem, design):
 
     section("grid", {"demfile": "dem.csv", "resfactor": 1, "boundary": "fixed"})
     step = effective_process_step(config)
+    minimum = config.get("process_min_step_years", min(1.0, step))
+    if not 0 < minimum <= step:
+        raise ValueError(f"Minimum transport step must be positive and at most {step:g} years.")
     section("time", {"start": 0, "end": duration, "display": display, "meshout": 1,
-                     "mindt": min(1.0, step), "maxdt": step})
+                     "mindt": minimum, "maxdt": step})
     section("strata", {"stratdx": float(xs[1] - xs[0]), "laytime": layer, "poro0": config.get("initial_porosity", 0.52), "poroC": config.get("compaction_per_km", 0.47)})
     section("sea", {"position": config["sea_level_m"]})
     rain = ET.SubElement(root, "precipitation")
@@ -225,7 +228,7 @@ def install_export(export: Path, source_dir: Path) -> Path:
 def export_grdecl(
     source: Path, target: Path, *, datum_elevation_m: float = 0.0,
     shallow_depth_m: float = 30.0, facies_codes: tuple[int, int, int] = (1, 2, 3),
-    min_thickness_m: float = 1e-6,
+    min_thickness_m: float = 1e-6, calculation_script: str = "",
 ) -> dict:
     """Export regular Badlands nodal layers with K=1 youngest/topmost.
 
@@ -246,6 +249,7 @@ def export_grdecl(
             raise ValueError("Use the regular sed.timeN.hdf5 stratigraphy, containing coords, layDepth, layThick and layElev.")
         coords, depth, thick, paleo = (np.asarray(handle[name], dtype=float) for name in required)
         poro = np.asarray(handle["layPoro"], dtype=float) if "layPoro" in handle else None
+        history_depth = handle["fluvialHistory"].attrs.get("shallow_depth_m") if "fluvialHistory" in handle else None
     xs, ys, order = regular_grid(coords)
     if depth.ndim != 2 or depth.shape != thick.shape or depth.shape != paleo.shape or depth.shape[0] != len(coords):
         raise ValueError("Stratal properties must have matching [node, layer] shapes.")
@@ -288,6 +292,22 @@ def export_grdecl(
     from badlands_composition import export_composition, export_flow
     flow_properties = export_flow(source, properties, thick, layers, order, (ny+1,nx+1))
     sediment_properties = export_composition(source, properties, thick, layers, order, (ny+1,nx+1))
+    calculated = {}
+    calculated_means = {}
+    if calculation_script.strip():
+        from badlands_environments import MISSING, property_script
+        fields = {k.upper(): np.asarray(v, float) for k, v in properties.items()}
+        for key in (*sediment_properties, *flow_properties):
+            fields[key] = np.where(fields[key] >= 0, fields[key], np.nan)
+        fields["WDEPTH"] = -fields["BDLPALEO"]
+        active = fields["ACTNUM"].astype(bool)
+        calculated = property_script(calculation_script, fields, active.shape)
+        for key, values in calculated.items():
+            valid = active & np.isfinite(values)
+            properties[key] = np.where(valid, values, MISSING)
+            # Regular horizontal cells have equal area, so thickness weights by volume.
+            if np.any(valid):
+                calculated_means[key] = float(np.average(values[valid], weights=fields["BDLTHICK"][valid]))
     coord, zcorn = [], []
     top, bottom = surfaces[0][0], surfaces[-1][1]
     for j, y in enumerate(ys):
@@ -312,6 +332,9 @@ def export_grdecl(
             write_property(handle, name, (f"{v:.12g}" for v in values))
     manifest = {
         "sediment_properties": sediment_properties, "flow_properties": flow_properties,
+        "calculation_script": calculation_script, "calculated_properties": list(calculated),
+        "calculated_volume_weighted_means": calculated_means,
+        "history_shallow_depth_m": history_depth,
         "source": str(source.resolve()), "source_sha256": hashlib.sha256(source.read_bytes()).hexdigest(),
         "grdecl": target.name, "dimensions": [nx, ny, nz], "active_cells": sum(properties["ACTNUM"]),
         "datum_elevation_m": datum_elevation_m, "depth_convention": "datum_elevation_m - Badlands elevation",

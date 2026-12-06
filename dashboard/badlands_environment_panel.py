@@ -22,8 +22,11 @@ def environment_editor(props, active, manifest, project, key):
     classes = manifest.get("sediment_properties", {})
     labels = dict(LABELS, **{k: f"{v} (%)" for k, v in classes.items()})
     labels.update(manifest.get("flow_properties", {}))
+    labels.update({name:name for name in manifest.get("calculated_properties", [])})
     fields = {k: np.asarray(v, float) for k, v in props.items() if k in labels}
     fields["WDEPTH"] = -fields["BDLPALEO"]
+    for name in manifest.get("calculated_properties", []):
+        fields[name] = np.where(fields[name] == MISSING, np.nan, fields[name])
     for k in [*classes, *manifest.get("flow_properties", {})]:
         fields[k] = np.where(fields[k] >= 0, fields[k], np.nan)
     if classes:

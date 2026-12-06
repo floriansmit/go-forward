@@ -271,3 +271,21 @@ worker test (without Python/uv on PATH) also completed using the managed solver.
 The Windows feature-enablement/UAC path is covered by mocked tests rather than
 disabling/re-enabling WSL on the development computer. Institutional deployment
 should still test that prerequisite path on a representative clean machine.
+
+## Simulation controls and post-run scripts
+
+Choose a snapshot interval or save every one, two or five deposited layers. The last snapshot retains the preserved layers. Numerical precision settings control the minimum adaptive step and the generated terrain seed. Output properties can additionally record peak routed discharge, time exposed or in shallow water, and the share of gross fluvial deposition in shallow water. Time percentages use actual step durations. The deposition share includes fluvial deposits subsequently eroded. Unobserved or unsupported values are marked missing. The chosen shallow-water threshold is stored with the history.
+
+In **Calculation scripts**, load or edit ordered arithmetic assignments such as `NETSAND = BDLTHICK * BDLP1 / 100` when BDLP1 is sand. These additional properties are calculated at export, written to the GRDECL, and available for facies rules. A script can be reused for a manual export. Studies with a scripted baseline export each case and expose the volume-weighted mean of each calculated property over its valid active cells as a response.
+
+## Uncertainty and risk analysis
+
+In **FSM · pyBadlands**, select **Uncertainty and risk analysis**. Set baseline ranges beforehand in **Uncertainty parameters**, or choose them in **Design a study**. Choose a prepared baseline, including a calibrated run with its local solver hooks. Each study saves a copy of the inputs in the project's `FSM pyBadlands/studies` folder. Input ranges are percentages of the effective baseline forcing. A range of 75–125% on rainfall scales each climate interval by the same sampled factor.
+
+- **One factor at a time** runs the reference plus a low and high case for each selected input. Select a response to compare the changes from the reference.
+- **Latin hypercube** runs the reference plus the requested number of joint samples. Each input has an independent uniform distribution over its selected range. The seed reproduces the input design. P10, P50 and P90 are ascending sample percentiles. Risk is the fraction of sampled cases strictly above or below the decision threshold. A spatial risk map shows the probability of falling below a minimum preserved thickness at each cell.
+- **Response surface** fits linear effects and pairwise interactions to the sampled runs. Leave-one-case-out prediction error and Q² describe its predictive performance. The probability summaries use the full simulation results.
+
+Select **Stenlille seismic and held-out markers** when working with that project's local XY and age framework. For other models, upload local `x_m`, `y_m` and `observed_m` columns. A blank `elapsed_years` compares full preserved thickness. A time on a saved layer boundary compares preserved height above base at that time. The fine-sediment response counts tracked classes whose names contain silt, clay or mud and weights their proportions by preserved thickness where class history is available.
+
+**Study results** shows progress, failures, exports and completed cases after reopening the project. **Stop study** stops the current solver and the remaining queue. **Retry unfinished cases** uses fresh case directories and retains successfully scored cases.

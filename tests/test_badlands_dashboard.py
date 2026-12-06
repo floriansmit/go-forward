@@ -203,6 +203,40 @@ def test_age_framework_through_dashboard(dashboard_workspace,stratal_snapshot):
     assert any("1 of 1 picks matched" in c.value and "1.00 m" in c.value for c in app.caption)
 
 
+def test_sensitivity_workspace_runs_and_displays_risk(dashboard_workspace, monkeypatch):
+    from badlands_fsm import prepare_run
+    from run_badlands_fsm import write_status
+
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "dashboard"))
+    project = dashboard_workspace("Siliciclastics", "siliciclastics")
+    baseline = project / "FSM pyBadlands" / "runs" / "prepared"
+    prepare_run(baseline, {"nx": 7, "ny": 7})
+    app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "dashboard" / "streamlit_app.py"), default_timeout=60).run()
+    monkeypatch.setattr("badlands_study_panel.existing_solver", lambda: {"backend":"python", "python":"test"})
+
+    def finish(study, root):
+        for case in json.loads((study/"design.json").read_text())["cases"]:
+            folder=study/case["case"]/"attempt_test"
+            folder.mkdir(parents=True)
+            shutil.copyfile(study/"baseline/model.xml",folder/"model.xml")
+            response=10*case["rain"]
+            np.savez(folder/"thickness_map.npz",x=[0,1],y=[0,1],thickness=np.full((2,2),response))
+            (folder.parent/"result.json").write_text(json.dumps({"thickness_m":response,"folder":folder.name}))
+        write_status(study,status="completed")
+
+    monkeypatch.setattr("badlands_study_panel.launch",finish)
+    assert "Uncertainty and risk analysis" in [t.label for t in app.tabs]
+    app.run()
+    assert not app.exception
+    next(r for r in app.radio if r.label=="Study design").set_value("Latin hypercube").run()
+    next(b for b in app.button if b.label=="Run sensitivity study").click().run()
+    assert not app.exception
+    assert any(m.label=="Estimated risk" for m in app.metric)
+    next(c for c in app.checkbox if c.label=="Show spatial probability").check().run()
+    next(c for c in app.checkbox if c.label=="Explore input settings").check().run()
+    assert not app.exception
+    assert any(m.label=="Response surface estimate" for m in app.metric)
+
 def test_prepare_episodic_mixture_from_dashboard(dashboard_workspace):
     project = dashboard_workspace("Siliciclastics", "siliciclastics")
     key = "badlands::Smoke_siliciclastics::"
@@ -216,3 +250,23 @@ def test_prepare_episodic_mixture_from_dashboard(dashboard_workspace):
     assert (run/"river_supply_budget.csv").is_file()
     assert json.loads((run/"settings.json").read_text())["model_builder"]["transport_regime"]["event_fraction"] == .2
     assert any("river supply by sequence" in b.label for b in app.get("download_button"))
+
+def test_plan_histories_script_and_uncertainty(dashboard_workspace):
+    project=dashboard_workspace("Siliciclastics","siliciclastics")
+    key="badlands::Smoke_siliciclastics::"
+    app=AppTest.from_file(str(Path(__file__).resolve().parents[1]/"dashboard/streamlit_app.py"),default_timeout=60).run()
+    app.multiselect(key=key+"historyfields").set_value(["BDLQMAX"]).run()
+    app.toggle(key=key+"scriptuse").set_value(True).run()
+    app.selectbox(key=key+"scriptexample").select("Peak-to-mean river flow").run()
+    app.toggle(key=key+"uncertainenabled").set_value(True).run()
+    app.multiselect(key=key+"uncertainchosen").set_value(["rain"]).run()
+    app.slider(key=key+"uncertainrain").set_range(50,150).run()
+    next(b for b in app.button if b.label=="Prepare run").click().run()
+    assert not app.exception
+    p=next((project/"FSM pyBadlands/runs").iterdir())
+    metadata=json.loads((p/"settings.json").read_text())["model_builder"]
+    assert metadata["history_fields"]==["BDLQMAX"]
+    assert metadata["uncertainty_ranges_pct"]=={"rain":[50,150]}
+    assert json.loads((p/"export_settings.json").read_text())["calculation_script"]=="FLOWPEAK = BDLQMAX / BDLQW"
+    assert app.multiselect(key=key+"study::"+str(p.resolve())+"factors").value==["rain"]
+    assert any(b.label=="Run this prepared model" for b in app.button)

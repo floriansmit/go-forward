@@ -239,7 +239,7 @@ def result_workbench(selected, source_dir, key):
             )
             st.plotly_chart(fig, key=key + "flowplot")
             st.caption(
-                f"Active cell range {values[visible].min():.4g}–{values[visible].max():.4g}. Each value averages the simulated timesteps for this layer."
+                f"Active cell range {values[visible].min():.4g}–{values[visible].max():.4g}. Cell values average the four layer nodes."
             )
         else:
             st.info("This layer has no recorded river values in active cells.")

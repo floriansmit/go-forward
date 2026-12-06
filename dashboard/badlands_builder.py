@@ -13,6 +13,7 @@ from badlands_design import (
     read_numbers,
     surface,
 )
+from badlands_simulation import histories_editor, script_editor, uncertainty_editor
 from badlands_supply import mixed_sources, sediment_budget, transport_schedule
 from badlands_processes import flexure_controls, resistance_controls
 from badlands_markers import marker_ages
@@ -220,6 +221,8 @@ def model_builder(key, output_editor):
         climate,
         simulation,
         output,
+        scripts_tab,
+        uncertainty,
     ) = st.tabs(
         [
             "Model domain",
@@ -233,6 +236,8 @@ def model_builder(key, output_editor):
             "Climate",
             "Simulation parameters",
             "Output properties",
+            "Calculation scripts",
+            "Uncertainty parameters",
         ]
     )
     cfg = DEFAULTS.copy()
@@ -305,7 +310,12 @@ def model_builder(key, output_editor):
         else:
             cfg["layer_interval_years"] = float(preset.split()[0]) * 1000
         cols = st.columns(2)
-        number("output_interval_years", "Save a snapshot every (years)", cols[0], min_value=0.000001)
+        cadence = {"Every layer": 1, "Every 2 layers": 2, "Every 5 layers": 5}
+        spacing = st.selectbox("Snapshot schedule", ["Custom interval", *cadence, "Final snapshot interval"], key=key+"snap_schedule", help="Snapshots store the accumulated stratigraphy. The final snapshot still contains all preserved layers.")
+        if spacing == "Custom interval":
+            number("output_interval_years", "Save a snapshot every (years)", cols[0], min_value=0.000001)
+        else:
+            cfg["output_interval_years"] = duration if spacing not in cadence else cfg["layer_interval_years"] * cadence[spacing]
         number("process_max_step_years", "Maximum transport step (years)", cols[1], min_value=0.000001)
     with framework:
         st.caption(
@@ -364,8 +374,17 @@ def model_builder(key, output_editor):
                 ),
                 hide_index=True,
             )
+    if spacing in cadence:
+        cfg["output_interval_years"] = cfg["layer_interval_years"] * cadence[spacing]
     process_step = effective_process_step(cfg)
     with simulation:
+        with st.expander("Numerical precision and repeatability"):
+            if st.toggle("Set a minimum process step", key=key+"usemin"):
+                cfg["process_min_step_years"] = st.number_input("Minimum transport step (years)", min_value=.000001,
+                    value=min(1.,process_step), format="%.6g", key=key+"minstep",
+                    help="The default is at most one year. Lower this floor when steep gradients or brief events need smaller adaptive steps.")
+            cfg["seed"] = st.number_input("Initial terrain noise seed", 0, 2147483647, int(cfg["seed"]), key=key+"terrain_seed",
+                help="Keeping the same seed reproduces the roughness on a generated starting surface.")
         layer = cfg["layer_interval_years"]
         display = cfg["output_interval_years"]
         if np.isclose(duration / display, round(duration / display), rtol=0, atol=1e-8) and np.isclose(display / layer, round(display / layer), rtol=0, atol=1e-8):
@@ -881,6 +900,7 @@ def model_builder(key, output_editor):
                 interval=step, spacing=size, d50_mm=d50, base_m=base, events=wave_events
             )
     with output:
+        history_fields, history_depth = histories_editor(key+"history")
         options = output_editor()
         cfg["initial_porosity"] = st.number_input(
             "Surface porosity (fraction)",
@@ -1094,7 +1114,16 @@ def model_builder(key, output_editor):
                     ),
                     hide_index=True,
                 )
+    with scripts_tab:
+        options["calculation_script"] = script_editor(key+"script", classes, history_fields)
+    with uncertainty:
+        ranges = uncertainty_editor(key+"uncertain")
+    if duration/display < 1 or display/layer < 1 or not all(np.isclose(v,round(v),rtol=0,atol=1e-8) for v in (duration/display,display/layer)):
+        raise ValueError("Choose a snapshot interval that divides the model duration and contains whole layers.")
+    if cfg.get("process_min_step_years",0) > process_step:
+        raise ValueError(f"Minimum process step exceeds the effective maximum of {process_step:g} years.")
     metadata = dict(
+        history_fields=history_fields, history_shallow_m=history_depth, uncertainty_ranges_pct=ranges,
         transport_regime=regime,
         flexure=flexure,
         substrate_map=resistance["recipe"] if resistance else None,

@@ -13,6 +13,16 @@ sys.path.insert(0, str(ROOT / "scripts"))
 os.environ["QT_API"] = "pyside6"
 from PySide6 import QtCore as C, QtWidgets as W
 import numpy as np
+from badlands_navigation import (
+    SETUP,
+    POST,
+    ROLE,
+    PreparedInputs,
+    editable,
+    node,
+    populate_directory,
+    workflow_list,
+)
 from badlands_native_setup import ModelEditor, StudyEditor, number
 from badlands_study import (
     FACTORS,
@@ -44,37 +54,98 @@ class Studio(W.QMainWindow):
         self.focus = None
         self.last_state = None
         self.samples = None
-        self.tabs = W.QTabWidget()
+        self.tabs = W.QStackedWidget()
         self.editor = ModelEditor()
+        self.editor.tabs.tabBar().hide()
+        self.prepared = PreparedInputs()
+        self.prepared.save.clicked.connect(lambda: self.attempt(self.prepared.commit))
         self.study = StudyEditor()
         self.monitor = W.QWidget()
         self.viewer = GridViewer()
-        for widget, title in [
-            (self.editor, "Model setup"),
-            (self.study, "Sensitivity and risk"),
-            (self.monitor, "Run results"),
-            (self.viewer, "VTK viewer"),
-        ]:
-            self.tabs.addTab(widget, title)
-        self.setCentralWidget(self.tabs)
-        dock = W.QDockWidget("Project explorer", self)
+        self.results_page = W.QWidget()
+        self.calibration = W.QWidget()
+        self.preview = W.QPlainTextEdit()
+        self.preview.setReadOnly(True)
+        for page in (
+            self.editor,
+            self.prepared,
+            self.study,
+            self.monitor,
+            self.viewer,
+            self.results_page,
+            self.calibration,
+            self.preview,
+        ):
+            self.tabs.addWidget(page)
+        self.splitter = W.QSplitter(C.Qt.Orientation.Horizontal)
+        self.setCentralWidget(self.splitter)
+        left = W.QWidget()
+        ll = W.QVBoxLayout(left)
+        ll.setContentsMargins(6, 8, 6, 6)
+        ll.addWidget(W.QLabel("Project explorer"))
         self.tree = W.QTreeWidget()
         self.tree.setHeaderHidden(True)
-        dock.setWidget(self.tree)
-        self.addDockWidget(C.Qt.DockWidgetArea.LeftDockWidgetArea, dock)
-        self.resizeDocks([dock], [275], C.Qt.Orientation.Horizontal)
+        self.tree.setFrameShape(W.QFrame.Shape.NoFrame)
+        ll.addWidget(self.tree)
+        self.tree.setContextMenuPolicy(C.Qt.ContextMenuPolicy.CustomContextMenu)
+        self.tree.customContextMenuRequested.connect(self.tree_menu)
+        self.tree.itemExpanded.connect(
+            lambda item: self.attempt(lambda: populate_directory(item))
+        )
+        self.tree.itemDoubleClicked.connect(
+            lambda item, col: self.attempt(lambda: self.open_tree_item(item))
+        )
+        self.tree.currentItemChanged.connect(lambda *_: self.attempt(self.select))
+        buttons = W.QHBoxLayout()
+        ll.addLayout(buttons)
+        self.run_actions = []
+        for title, fn in [
+            ("New", self.new_model),
+            ("Copy", self.copy_run),
+            ("Edit", self.edit_run),
+            ("Run", self.start_selected),
+        ]:
+            button = W.QToolButton()
+            button.setText(title)
+            button.setSizePolicy(
+                W.QSizePolicy.Policy.Expanding, W.QSizePolicy.Policy.Fixed
+            )
+            button.clicked.connect(lambda checked=False, fn=fn: self.attempt(fn))
+            buttons.addWidget(button)
+            self.run_actions.append(button)
+        self.navigator = W.QTabWidget()
+        self.setup_list = workflow_list([*SETUP, "Sensitivity and risk", "Run control"])
+        self.post_list = workflow_list(POST)
+        for name, widget in [
+            ("Model setup", self.setup_list),
+            ("Post-processing", self.post_list),
+        ]:
+            self.navigator.addTab(widget, name)
+            widget.setCurrentRow(0)
+            widget.currentRowChanged.connect(lambda *_: self.attempt(self.navigate))
+        self.navigator.currentChanged.connect(lambda *_: self.attempt(self.navigate))
+        right = W.QWidget()
+        rl = W.QVBoxLayout(right)
+        rl.setContentsMargins(12, 8, 8, 6)
+        self.heading = W.QLabel()
+        self.heading.setStyleSheet("font-size: 19px; font-weight: 600;")
+        rl.addWidget(self.heading)
+        rl.addWidget(self.tabs)
+        for pane in (left, self.navigator, right):
+            self.splitter.addWidget(pane)
+        self.splitter.setChildrenCollapsible(False)
+        self.splitter.setStretchFactor(2, 1)
+        self.splitter.setSizes([255, 240, 835])
         bar = self.addToolBar("Project")
         bar.setMovable(False)
         for label, fn in [
             ("Open project…", self.choose_project),
             ("Open prepared model…", self.open_model),
-            ("Open GRDECL…", self.choose_grid),
-            ("Compare well LAS…", self.well_tie),
             ("Refresh project", self.refresh),
             ("Solver settings…", self.solver_settings),
         ]:
             bar.addAction(label, lambda checked=False, fn=fn: self.attempt(fn))
-        self.tree.currentItemChanged.connect(lambda *_: self.attempt(self.select))
+        self.build_post()
         self.editor.prepare.clicked.connect(lambda: self.attempt(self.prepare))
         self.study.launch.clicked.connect(lambda: self.attempt(self.launch_study))
         self.build_monitor()
@@ -152,25 +223,150 @@ class Studio(W.QMainWindow):
     def workspace(self):
         return self.project / "FSM pyBadlands"
 
+    def build_post(self):
+        layout = W.QVBoxLayout(self.results_page)
+        self.result_files = W.QListWidget()
+        layout.addWidget(self.result_files)
+        self.result_files.itemDoubleClicked.connect(
+            lambda *_: self.attempt(self.show_result)
+        )
+        actions = W.QHBoxLayout()
+        layout.addLayout(actions)
+        for label, fn in [
+            ("View selected grid", self.show_result),
+            ("Browse for grid…", self.choose_grid),
+        ]:
+            button = W.QPushButton(label)
+            actions.addWidget(button)
+            button.clicked.connect(lambda checked=False, fn=fn: self.attempt(fn))
+        cal = W.QVBoxLayout(self.calibration)
+        self.cal_grid = W.QLabel()
+        self.cal_grid.setWordWrap(True)
+        cal.addWidget(self.cal_grid)
+        actions = W.QHBoxLayout()
+        cal.addLayout(actions)
+        for label, fn in [
+            ("Choose model grid…", self.calibration_grid),
+            ("Open well LAS…", self.well_tie),
+        ]:
+            btn = W.QPushButton(label)
+            btn.clicked.connect(lambda checked=False, fn=fn: self.attempt(fn))
+            actions.addWidget(btn)
+        self.tie = None
+        cal.addStretch()
+
+    def route(self, tab, row):
+        for w in (self.navigator, self.setup_list, self.post_list):
+            w.blockSignals(True)
+        self.navigator.setCurrentIndex(tab)
+        (self.post_list if tab else self.setup_list).setCurrentRow(row)
+        for w in (self.navigator, self.setup_list, self.post_list):
+            w.blockSignals(False)
+        self.navigate()
+
+    def navigate(self):
+        post = self.navigator.currentIndex() == 1
+        item = (self.post_list if post else self.setup_list).currentItem()
+        if not item:
+            return
+        title = item.text()
+        self.heading.setText(title)
+        if title in SETUP:
+            idx = SETUP.index(title)
+            if self.focus and (self.focus / "model.xml").is_file():
+                self.prepared.load(
+                    self.focus,
+                    idx,
+                    editable(self.focus) and self.focus not in self.jobs,
+                )
+                page = self.prepared
+            else:
+                self.editor.tabs.setCurrentIndex(idx)
+                page = self.editor
+        elif title == "Sensitivity and risk":
+            page = self.study
+        elif title == "Run control":
+            page = self.monitor
+        elif title == "Open results":
+            self.list_results()
+            page = self.results_page
+        elif title == "Calibration":
+            path = getattr(self.viewer, "path", None)
+            self.cal_grid.setText(
+                "Model grid: " + str(path)
+                if path
+                else "Choose the facies grid to compare with a well."
+            )
+            page = self.calibration
+        else:
+            page = self.viewer
+        self.tabs.setCurrentWidget(page)
+
+    def list_results(self):
+        self.result_files.clear()
+        if self.focus and (self.focus / "design.json").exists():
+            grids = self.focus.glob("*/attempt_*/grdecl/*.grdecl")
+        elif self.focus:
+            grids = self.focus.glob("grdecl/*.grdecl")
+        else:
+            grids = (self.project / "original_grdecl").glob("*.grdecl")
+        for path in sorted(grids):
+            label = str(path.relative_to(self.focus)) if self.focus else path.name
+            item = W.QListWidgetItem(label)
+            item.setData(ROLE, str(path))
+            self.result_files.addItem(item)
+        if self.result_files.count():
+            self.result_files.setCurrentRow(0)
+
+    def show_result(self):
+        item = self.result_files.currentItem()
+        if item:
+            self.show_grid(item.data(ROLE))
+        else:
+            self.choose_grid(self.focus)
+
     def refresh(self, selected=None):
         target = selected or self.focus
         self.tree.blockSignals(True)
         self.tree.clear()
         hit = None
-        for label, sub, file in [
-            ("Models", "runs", "model.xml"),
-            ("Ensembles", "studies", "design.json"),
+        root = node(self.tree, self.project.name, "project")
+        node(root, "Data", "data", self.project, True)
+        shared = self.workspace
+        group = node(root, "Runs", "group")
+        ensembles = node(root, "Ensembles", "group")
+        for category, sub, file, kind in [
+            (group, "runs", "model.xml", "run"),
+            (ensembles, "studies", "design.json", "study"),
         ]:
-            group = W.QTreeWidgetItem(self.tree, [label])
-            paths = [p.parent for p in (self.workspace / sub).glob("*/" + file)]
+            paths = [p.parent for p in (shared / sub).glob("*/" + file)]
             paths.extend(p for p in self.extra if (p / file).is_file())
-            for path in sorted(set(paths), reverse=True):
-                item = W.QTreeWidgetItem(group, [path.name])
-                item.setData(0, C.Qt.ItemDataRole.UserRole, str(path))
-                item.setToolTip(0, str(path))
+            for path in sorted(set(paths), key=lambda p: p.name.casefold()):
+                item = node(category, path.name, kind, path)
+                if kind == "run":
+                    node(item, "Inputs", "inputs", path, True)
+                    for name, subdir in [
+                        ("Exported grids", "grdecl"),
+                        ("Calibration", "calibration"),
+                        ("Solver output", "output"),
+                    ]:
+                        if (path / subdir).is_dir():
+                            node(item, name, "dir", path / subdir, True)
                 if target == path:
                     hit = item
-            group.setExpanded(True)
+            category.setExpanded(True)
+        # Shared input collections alongside runs in older projects.
+        data = root.child(0)
+        populate_directory(data)
+        for folder in sorted(shared.glob("*")):
+            if folder.is_dir() and folder.name not in {
+                "runs",
+                "studies",
+                "__pycache__",
+            }:
+                node(data, folder.name, "dir", folder, True)
+        data.setExpanded(True)
+        root.setExpanded(True)
         self.tree.setCurrentItem(hit)
         self.tree.blockSignals(False)
         self.select()
@@ -178,15 +374,115 @@ class Studio(W.QMainWindow):
 
     def select(self):
         item = self.tree.currentItem()
-        data = item.data(0, C.Qt.ItemDataRole.UserRole) if item else None
-        self.focus = Path(data) if data else None
-        self.study.select(
-            self.focus if self.focus and (self.focus / "model.xml").exists() else None
-        )
+        context = item
+        while context and context.data(0, ROLE)[0] not in ("run", "study"):
+            context = context.parent()
+        self.focus = Path(context.data(0, ROLE)[1]) if context else None
+        is_run = bool(self.focus and (self.focus / "model.xml").is_file())
+        for n, b in enumerate(self.run_actions):
+            b.setEnabled(n == 0 or is_run)
+        self.study.select(self.focus if is_run else None)
         self.last_state = None
         self.show_status()
-        if self.focus:
-            self.tabs.setCurrentWidget(self.monitor)
+        if context and context.data(0, ROLE)[0] == "study":
+            self.route(0, len(SETUP) + 1)
+        else:
+            self.navigate()
+
+    def new_model(self):
+        self.tree.setCurrentItem(None)
+        self.route(0, 0)
+
+    def copy_run(self, name=None):
+        if not self.focus or not (self.focus / "model.xml").is_file():
+            raise ValueError("Select a run to copy.")
+        import re
+
+        if name is None:
+            name, ok = W.QInputDialog.getText(
+                self, "Copy run", "New run name", text=self.focus.name + "_copy"
+            )
+            if not ok:
+                return
+        if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9 _-]{0,90}", name):
+            raise ValueError("Use letters, numbers, spaces, underscores or hyphens.")
+        parent = self.workspace / "runs"
+        parent.mkdir(parents=True, exist_ok=True)
+        target = parent / name
+        if target.exists():
+            raise ValueError("A run with that name already exists.")
+        with tempfile.TemporaryDirectory(dir=parent) as tmp:
+            stage = Path(tmp) / "inputs"
+            copy_inputs(self.focus, stage)
+            if not (stage / "export_settings.json").exists():
+                (stage / "export_settings.json").write_text(
+                    json.dumps(
+                        {"filename": "badlands.grdecl", "facies_codes": [8, 4, 1]}
+                    )
+                )
+            stage.rename(target)
+        self.refresh(target)
+        self.route(0, 0)
+        return target
+
+    def edit_run(self):
+        if not self.focus:
+            return
+        if not editable(self.focus) or self.focus in self.jobs:
+            if not self.copy_run():
+                return
+        self.route(0, 1)
+
+    def start_selected(self):
+        self.route(0, len(SETUP) + 1)
+        self.run_selected()
+
+    def tree_menu(self, point):
+        item = self.tree.itemAt(point)
+        if not item:
+            return
+        self.tree.setCurrentItem(item)
+        kind, _ = item.data(0, ROLE)
+        menu = W.QMenu(self)
+        for label, fn in (
+            [
+                ("Copy run…", self.copy_run),
+                ("Edit run", self.edit_run),
+                ("Run model", self.start_selected),
+            ]
+            if kind == "run"
+            else [
+                ("Open", lambda: self.open_tree_item(item)),
+                ("New model", self.new_model),
+            ]
+        ):
+            menu.addAction(label, lambda checked=False, fn=fn: self.attempt(fn))
+        menu.exec(self.tree.viewport().mapToGlobal(point))
+
+    def open_tree_item(self, item):
+        kind, value = item.data(0, ROLE)
+        if kind == "run":
+            self.route(0, 0)
+        if kind != "file":
+            return
+        path = Path(value)
+        if path.suffix.lower() == ".grdecl":
+            self.show_grid(path)
+        elif path.suffix.lower() == ".las":
+            self.route(1, 1)
+            self.well_tie(path)
+        else:
+            self.heading.setText(path.name)
+            with path.open("rb") as f:
+                head = f.read(16384)
+            try:
+                content = head.decode("utf-8-sig")
+                if "\x00" in content:
+                    raise ValueError()
+            except (UnicodeDecodeError, ValueError):
+                content = f"{path.name}\n{path.stat().st_size:,} bytes"
+            self.preview.setPlainText(content)
+            self.tabs.setCurrentWidget(self.preview)
 
     def choose_project(self):
         path = W.QFileDialog.getExistingDirectory(
@@ -198,7 +494,7 @@ class Studio(W.QMainWindow):
             self.extra = []
             self.focus = None
             self.refresh()
-            self.tabs.setCurrentWidget(self.editor)
+            self.route(0, 0)
 
     def open_model(self):
         path = W.QFileDialog.getExistingDirectory(
@@ -213,6 +509,7 @@ class Studio(W.QMainWindow):
 
     def prepare(self):
         self.refresh(self.editor.save(self.workspace / "runs"))
+        self.route(0, len(SETUP) + 1)
 
     def solver_settings(self):
         dialog = W.QDialog(self)
@@ -328,6 +625,11 @@ class Studio(W.QMainWindow):
 
     def run_selected(self):
         folder = self.focus
+        self.prepared.remember()
+        for path, idx in self.prepared.drafts:
+            if path == folder:
+                self.route(0, idx)
+                raise ValueError("Save your changes to this run before launching it.")
         if not folder or not (folder / "model.xml").is_file():
             raise ValueError("Select a prepared model.")
         if (
@@ -522,22 +824,66 @@ class Studio(W.QMainWindow):
         if path:
             self.show_grid(path)
 
-    def show_grid(self, path):
+    def load_grid(self, path):
         self.viewer.open_grid(path, self.project)
-        self.tabs.setCurrentWidget(self.viewer)
+        if self.tie is not None:
+            self.calibration.layout().removeWidget(self.tie)
+            self.tie.deleteLater()
+            self.tie = None
 
-    def well_tie(self):
-        if self.viewer.grid is None:
-            raise ValueError("Open the facies GRDECL in the VTK viewer first.")
+    def show_grid(self, path):
+        self.load_grid(path)
+        self.route(1, 2)
+
+    def calibration_grid(self):
         path, _ = W.QFileDialog.getOpenFileName(
-            self, "Open vertical well log", str(self.project), "LAS (*.las)"
+            self,
+            "Select calibration grid",
+            str(self.focus or self.project),
+            "GRDECL (*.grdecl)",
         )
+        if path:
+            self.load_grid(path)
+            self.route(1, 1)
+
+    def well_tie(self, path=None):
+        if self.viewer.grid is None:
+            self.calibration_grid()
+            if self.viewer.grid is None:
+                return
+        if not path:
+            path, _ = W.QFileDialog.getOpenFileName(
+                self, "Open vertical well log", str(self.project), "LAS (*.las)"
+            )
         if path:
             from badlands_well_tie import WellTie
 
-            WellTie(self, self.viewer, path).exec()
+            widget = WellTie(self.calibration, self.viewer, str(path))
+            widget.setWindowFlags(C.Qt.WindowType.Widget)
+            if self.tie:
+                self.calibration.layout().removeWidget(self.tie)
+                self.tie.deleteLater()
+            self.tie = widget
+            self.calibration.layout().insertWidget(2, widget, 1)
+            self.route(1, 1)
+            widget.show()
 
     def closeEvent(self, event):
+        self.prepared.remember()
+        if (
+            self.prepared.drafts
+            and W.QMessageBox.question(
+                self,
+                "Close Studio",
+                "Discard unsaved run edits and close?",
+                W.QMessageBox.StandardButton.Discard
+                | W.QMessageBox.StandardButton.Cancel,
+                W.QMessageBox.StandardButton.Cancel,
+            )
+            != W.QMessageBox.StandardButton.Discard
+        ):
+            event.ignore()
+            return
         self.timer.stop()
         self.viewer.plot.close()
         super().closeEvent(event)

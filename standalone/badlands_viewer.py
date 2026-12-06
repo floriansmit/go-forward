@@ -1,5 +1,6 @@
 """Qt/PyVista inspection of Badlands corner-point cells in their original positions."""
 
+from html import escape
 import json
 from pathlib import Path
 
@@ -38,7 +39,10 @@ class GridViewer(W.QWidget):
         self.status = W.QLabel("Open a Badlands GRDECL to inspect its cells.")
         layout.addWidget(self.status)
         self.plot = QtInteractor(self)
-        layout.addWidget(self.plot)
+        layout.addWidget(self.plot, 1)
+        self.legend_labels = W.QLabel()
+        self.legend_labels.setWordWrap(True)
+        layout.addWidget(self.legend_labels)
         self.plot.set_background("#eff3f5")
         self.mode.currentTextChanged.connect(self.render)
         self.property.currentTextChanged.connect(self.render)
@@ -112,6 +116,8 @@ class GridViewer(W.QWidget):
         self.i.setEnabled(mode in ("I section", "Fence"))
         self.j.setEnabled(mode in ("J section", "Fence"))
         self.plot.clear()
+        self.legend_labels.clear()
+        self.legend_labels.setVisible(False)
         count = int(keep.sum())
         self.status.setText(
             f"{self.path.name}   ·   {count:,} active cells shown   ·   coordinates in {grid.unit}"
@@ -134,18 +140,21 @@ class GridViewer(W.QWidget):
 
             palette = colormaps["tab20"].colors
             mesh.cell_data[key] = classes
+            palette_colors = [
+                colors.get(str(int(v)), to_hex(palette[n % len(palette)]))
+                for n, v in enumerate(unique)
+            ]
             options = dict(
-                cmap=[
-                    colors.get(str(int(v)), to_hex(palette[n % len(palette)]))
-                    for n, v in enumerate(unique)
-                ],
+                cmap=palette_colors,
                 clim=(-0.5, len(unique) - 0.5),
-                annotations={
-                    float(n): f"{int(v)} {names.get(str(int(v)), '')}"
-                    for n, v in enumerate(unique)
-                },
-                scalar_bar_args={"n_labels": 0},
+                show_scalar_bar=False,
             )
+            labels = [
+                f'<span style="color:{escape(str(col))}">■</span>&nbsp;{int(v)}&nbsp;{escape(names.get(str(int(v)), "")).replace(" ", "&nbsp;")}'
+                for v, col in zip(unique, palette_colors)
+            ]
+            self.legend_labels.setText("　 ".join(labels))
+            self.legend_labels.setVisible(True)
         self.plot.add_mesh(mesh, scalars=key, show_edges=count < 5000, **options)
         self.plot.set_scale(zscale=self.scale.value())
         if mode == "I section":

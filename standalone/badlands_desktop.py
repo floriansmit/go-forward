@@ -11,6 +11,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 os.environ["QT_API"] = "pyside6"
+# Composite the embedded editor in software on Windows. Some graphics drivers
+# otherwise present a black Qt WebEngine surface even after the form has loaded.
+if sys.platform == "win32":
+    os.environ.setdefault("QT_QUICK_BACKEND", "software")
 
 from PySide6 import QtCore as C, QtWidgets as W
 from PySide6.QtWebEngineWidgets import QWebEngineView

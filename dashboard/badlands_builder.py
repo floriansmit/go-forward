@@ -13,6 +13,7 @@ from badlands_design import (
     read_numbers,
     surface,
 )
+from badlands_supply import mixed_sources, sediment_budget, transport_schedule
 from badlands_processes import flexure_controls, resistance_controls
 from badlands_markers import marker_ages
 from badlands_map_editor import map_editor
@@ -31,6 +32,7 @@ def edit_rows(label, columns, rows, key):
     hints = {
         "age_Ma": "Millions of years before present. Use the interpreted age of the named horizon.",
         "load_Mt_yr": "Annual mass in millions of tonnes. For example, 0.1 supplies 100,000 tonnes per year.",
+        "water_m3_s": "Mean discharge in cubic metres per second for the whole river. Enter it once per interval.",
         "water_m3_yr": "Annual water volume. A mean discharge of 1 m³/s supplies about 31.56 million m³/year.",
         "height_m": "Wave height in metres. The starter climate uses 1 m.",
         "activity_pct": "Percentage of the interval occupied by this wave climate. Use 100 for one continuous climate.",
@@ -135,6 +137,74 @@ def forcing_intervals(label, fields, defaults, key, start):
             r["end_yr"] = round((start - r.pop("younger_Ma")) * 1e6, 8)
     state["records"] = records
     return records
+
+
+def single_river(key, classes, xs, ys, markers, start, end):
+    ages = sorted({start, end, *markers.values()}, reverse=True)
+    labels = {start: "Base", end: "Top", **{age: name for name, age in markers.items()}}
+    intervals = [(start, end)]
+    if len(ages) > 2:
+        intervals.extend(zip(ages[:-1], ages[1:]))
+    older, younger = st.selectbox(
+        "When is this river active?",
+        intervals,
+        format_func=lambda pair: (
+            (
+                "Whole model"
+                if pair == intervals[0]
+                else f"{labels[pair[0]]} to {labels[pair[1]]}"
+            )
+            + f" · {pair[0]:g}–{pair[1]:g} Ma"
+        ),
+        key=key + "river_sequence",
+    )
+    x, y = st.columns(2)
+    row = dict(
+        inlet=st.text_input("River name", "River A", key=key + "river_name"),
+        x_m=x.number_input(
+            "Inlet easting (m)", value=float(xs[len(xs) // 2]), key=key + "river_x"
+        ),
+        y_m=y.number_input(
+            "Inlet northing (m)", value=float(ys[1]), key=key + "river_y"
+        ),
+        start_yr=round((start - older) * 1e6, 8),
+        end_yr=round((start - younger) * 1e6, 8),
+        water_m3_s=x.number_input(
+            "Mean water discharge (m³/s)",
+            min_value=0.0,
+            value=1.0,
+            key=key + "river_q",
+            help="Volume of water entering the basin each second, averaged over this river's active interval.",
+        ),
+        load_Mt_yr=y.number_input(
+            "Mean sediment load (Mt/year)",
+            min_value=0.0,
+            value=0.01,
+            format="%.5f",
+            key=key + "river_load",
+            help="0.01 Mt/year supplies 10,000 tonnes each year. Set the mass mixture below.",
+        ),
+    )
+    remaining = 100
+    for i, c in enumerate(classes):
+        name = c["name"]
+        if i == len(classes) - 1:
+            share = remaining
+            st.caption(f"{name} receives the remaining {share}% of the sediment mass.")
+        elif remaining:
+            share = st.slider(
+                f"{name} share of total load (%)",
+                0,
+                remaining,
+                min(70, remaining) if i == 0 else 0,
+                key=key + "river_share" + str(i) + name,
+                help="The class shares add to 100%. Each class density converts its mass to solid volume.",
+            )
+        else:
+            share = 0
+        row[name + " (%)"] = share
+        remaining -= share
+    return [row]
 
 
 def model_builder(key, output_editor):
@@ -589,9 +659,6 @@ def model_builder(key, output_editor):
         )
         st.plotly_chart(fig, key=key + "seaplot")
     with supply:
-        st.caption(
-            "Define one inlet per class and interval. Co-located entries add their sediment and water fluxes."
-        )
         fields = [
             "inlet",
             "start_yr",
@@ -611,13 +678,46 @@ def model_builder(key, output_editor):
             st.caption("Bulk river supply uses a sediment density of 2,650 kg/m³.")
         inlet = st.radio(
             "River supply",
-            ["Custom schedule", "Steady inlet", "Early sediment pulse"],
+            [
+                "River mixtures",
+                "Custom schedule",
+                "Steady inlet",
+                "Early sediment pulse",
+            ],
+            index=1,
             horizontal=True,
             key=key + "riverpreset",
             help="Start with a river at the middle of the southern model edge. Move its coordinates to your entry point in the schedule. Fluxes are example scenarios.",
         )
         defaults = []
-        if inlet != "Custom schedule":
+        if inlet == "River mixtures":
+            names = [c["name"] for c in classes]
+            fields = [
+                "inlet",
+                "start_yr",
+                "end_yr",
+                "x_m",
+                "y_m",
+                "water_m3_s",
+                "load_Mt_yr",
+                *[f"{n} (%)" for n in names],
+            ]
+            defaults = [
+                [
+                    "River A",
+                    0.0,
+                    duration,
+                    float(np.median(xs)),
+                    float(ys[1]),
+                    1.0,
+                    0.01,
+                    *[100.0 if i == 0 else 0.0 for i in range(len(names))],
+                ]
+            ]
+            st.caption(
+                "Use one row per river and active interval. Enter its total discharge and sediment load once. Class percentages are by mass and must sum to 100%."
+            )
+        elif inlet != "Custom schedule":
             if tracking and not classes:
                 raise ValueError("Add a sediment class before placing a river inlet.")
             inflow = dict(
@@ -637,18 +737,48 @@ def model_builder(key, output_editor):
             st.caption(
                 "Example inlet discharge is 1 m³/s. Both presets deliver the same total sediment over the run."
             )
-        rows = forcing_intervals(
-            "River inputs",
-            fields,
-            defaults,
-            key + "rivers" + (inlet if defaults else ""),
-            start,
-        )
+        if inlet == "River mixtures" and not st.toggle(
+            "Edit multiple rivers or custom intervals", key=key + "river_table"
+        ):
+            rows = single_river(key, classes, xs, ys, markers, start, end)
+        else:
+            rows = forcing_intervals(
+                "River inputs",
+                fields,
+                defaults,
+                key
+                + "rivers"
+                + (inlet if defaults else "")
+                + ("|".join(names) if inlet == "River mixtures" else ""),
+                start,
+            )
+        if inlet == "River mixtures":
+            rows = mixed_sources(rows, classes)
         if rows:
-            frame = pd.DataFrame(rows)
+            frame = pd.DataFrame(rows).drop_duplicates(["inlet", "x_m", "y_m"])
+            ix = slice(None, None, max(1, len(xs) // 150))
+            iy = slice(None, None, max(1, len(ys) // 150))
             fig = go.Figure(
+                go.Heatmap(
+                    x=xs[ix],
+                    y=ys[iy],
+                    z=dem[:, 2].reshape(len(ys), len(xs))[iy, ix],
+                    colorscale="Earth",
+                    colorbar={"title": "Bed (m)"},
+                )
+            )
+            fig.add_trace(
                 go.Scatter(
-                    x=frame.x_m, y=frame.y_m, text=frame.inlet, mode="markers+text"
+                    x=frame.x_m,
+                    y=frame.y_m,
+                    text=frame.inlet,
+                    mode="markers+text",
+                    marker={
+                        "color": "white",
+                        "size": 10,
+                        "line": {"color": "black", "width": 1},
+                    },
+                    textposition="top center",
                 )
             )
             fig.update_layout(
@@ -659,16 +789,7 @@ def model_builder(key, output_editor):
                 ),
             )
             st.plotly_chart(fig, key=key + "inlets")
-            frame["Sediment supplied (Mt)"] = (
-                frame.end_yr - frame.start_yr
-            ) * frame.load_Mt_yr
-            frame["Water supplied (m³)"] = (
-                frame.end_yr - frame.start_yr
-            ) * frame.water_m3_yr
-            st.dataframe(
-                frame[["inlet", "Sediment supplied (Mt)", "Water supplied (m³)"]],
-                hide_index=True,
-            )
+        budget_panel = st.container()
     with climate:
         seasonal = st.checkbox("Define rainfall by interval", key=key + "variable_rain")
         rain = []
@@ -778,7 +899,102 @@ def model_builder(key, output_editor):
         )
     with structure:
         flexure = flexure_controls(key, process_step)
+    regime = None
     with processes:
+        st.markdown("**River transport through time**")
+        timing = st.radio(
+            "River delivery pattern",
+            ["Steady within each interval", "Background flow and flood episodes"],
+            horizontal=True,
+            key=key + "transport_timing",
+            help="Flood episodes concentrate the same total river water and sediment into shorter periods. The solver recalculates flow, erosion and deposition at each change.",
+        )
+        if timing == "Background flow and flood episodes":
+            if not rows:
+                st.info("Add an inlet under Sediment supply to apply flood episodes.")
+            period = st.selectbox(
+                "Repeat an episode every",
+                [1000, 10000, 50000, 100000],
+                index=1,
+                format_func=lambda y: f"{y:,} years",
+                key=key + "floodcycle",
+                help="A geological episode represents a flood-prone period. The cycle starts when each river interval opens. A short final cycle keeps the same proportions.",
+            )
+            duty = st.slider(
+                "Time in flood conditions (%)", 5, 95, 20, 5, key=key + "floodtime"
+            )
+            water = st.slider(
+                "Water delivered during floods (%)",
+                0,
+                100,
+                60,
+                5,
+                key=key + "floodwater",
+            )
+            by_class = len(classes) > 1 and st.toggle(
+                "Give sand and mud different flood shares",
+                key=key + "flood_classes",
+                help="Concentrate one class into flood periods while preserving its total supply over each river interval.",
+            )
+            curve_shares = [("Water", water)]
+            load = (
+                80
+                if by_class
+                else st.slider(
+                    "Sediment delivered during floods (%)",
+                    0,
+                    100,
+                    80,
+                    5,
+                    key=key + "floodload",
+                )
+            )
+            regime = dict(
+                period_yr=period,
+                event_fraction=duty / 100,
+                water_fraction=water / 100,
+                load_fraction=load / 100,
+            )
+            if by_class:
+                fractions = {}
+                for c in classes:
+                    name = c["name"]
+                    share = st.slider(
+                        f"{name} load delivered during floods (%)",
+                        0,
+                        100,
+                        load,
+                        5,
+                        key=key + "flood_share" + name,
+                    )
+                    fractions[name] = share / 100
+                    curve_shares.append((name, share))
+                regime["class_load_fractions"] = fractions
+            else:
+                curve_shares.append(("Sediment", load))
+            st.caption(
+                f"Flood discharge is {water / duty:.2g}× mean river flow. Background discharge is {(100 - water) / (100 - duty):.2g}× mean flow."
+            )
+            if rows:
+                preview = go.Figure()
+                for label, share in curve_shares:
+                    low = (100 - share) / (100 - duty)
+                    preview.add_scatter(
+                        name=label,
+                        x=[0, period * duty / 100, period],
+                        y=[share / duty, low, low],
+                        mode="lines",
+                        line_shape="hv",
+                    )
+                preview.add_hline(y=1, line_dash="dot")
+                preview.update_layout(
+                    xaxis_title="Years from start of river cycle",
+                    yaxis_title="Rate / mean rate",
+                    height=280,
+                    margin={"t": 20},
+                )
+                st.plotly_chart(preview, key=key + "flood_preview")
+        st.markdown("**Channel incision and downslope transport**")
         for field, label in [
             ("erodibility", "Bulk stream-power erodibility"),
             ("aerial_diffusion", "Aerial diffusion (m²/year)"),
@@ -798,8 +1014,88 @@ def model_builder(key, output_editor):
                     for c in classes
                 ]
             )
+        with st.expander("Adjust how channel incision responds to discharge and slope"):
+            cfg["stream_power_m"] = st.slider(
+                "Discharge exponent",
+                0.0,
+                2.0,
+                0.5,
+                0.05,
+                key=key + "stream_m",
+                help="The Badlands default is 0.5. At fixed slope, doubling discharge multiplies the stream-power term by 2 raised to this exponent. Recalibrate erodibility when changing it.",
+            )
+            cfg["stream_power_n"] = st.slider(
+                "Slope exponent",
+                0.1,
+                3.0,
+                1.0,
+                0.1,
+                key=key + "stream_n",
+                help="The default is 1.0, a linear slope response. A larger exponent increases the contrast between steep and gentle channels.",
+            )
+        if st.toggle(
+            "Allow sediment to settle on gentle alluvial plains",
+            key=key + "floodplain",
+            help="Uses Badlands' slope-dependent alluvial deposition. The default run leaves this extra depositional process off.",
+        ):
+            cfg["alluvial_slope"] = (
+                st.number_input(
+                    "Maximum channel gradient (m/km)",
+                    min_value=0.01,
+                    value=1.0,
+                    key=key + "alluvial_gradient",
+                    help="A scenario value of 1 m/km means one metre of fall per kilometre. Both adjacent reaches must meet the native slope criterion.",
+                )
+                / 1000
+            )
+            cfg["alluvial_fill"] = (
+                st.slider(
+                    "Local relief available for deposition (%)",
+                    1,
+                    100,
+                    50,
+                    key=key + "alluvial_fill",
+                    help="At 50%, the native deposition limit uses half the upstream elevation drop. The actual deposit also depends on sediment available to the river.",
+                )
+                / 100
+            )
         resistance = resistance_controls(key, xs, ys, classes)
+    sequence_bounds = [
+        (round((start - age) * 1e6, 8), name) for name, age in markers.items()
+    ]
+    if rows:
+        schedule = transport_schedule(rows, regime)
+        budget = pd.DataFrame(
+            sediment_budget(schedule, classes, duration, sequence_bounds)
+        )
+        with budget_panel:
+            st.markdown("**Prescribed river budget**")
+            if not budget.empty:
+                st.caption(
+                    f"{budget.mass_Mt.sum():,.3g} Mt supplied · {budget.solid_km3.sum():,.3g} km³ of solid sediment. Volumes exclude pore space."
+                )
+                st.dataframe(
+                    budget[
+                        [
+                            "interval",
+                            "inlet",
+                            "sediment",
+                            "phase",
+                            "mass_Mt",
+                            "solid_km3",
+                            "water_m3",
+                        ]
+                    ].rename(
+                        columns={
+                            "mass_Mt": "Mass (Mt)",
+                            "solid_km3": "Solid volume (km³)",
+                            "water_m3": "Water (m³)",
+                        }
+                    ),
+                    hide_index=True,
+                )
     metadata = dict(
+        transport_regime=regime,
         flexure=flexure,
         substrate_map=resistance["recipe"] if resistance else None,
         start_Ma=start,
@@ -819,6 +1115,8 @@ def model_builder(key, output_editor):
         wave_settings=wave_settings,
     )
     design = dict(
+        transport_regime=regime,
+        sequence_bounds=sequence_bounds,
         flexure=flexure,
         substrate=resistance,
         metadata=metadata,

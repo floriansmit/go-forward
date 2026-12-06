@@ -6,6 +6,8 @@ import os
 import xml.etree.ElementTree as ET
 
 import numpy as np
+from badlands_supply import sediment_budget, transport_schedule
+import csv
 
 
 def read_numbers(contents, columns):
@@ -282,7 +284,7 @@ def add_forcing(root, folder, dem, duration, layer_interval, design):
                 ET.SubElement(coeff, "erolay"),
                 {"eromap": "erodibility.csv", "thcst": 1e6},
             )
-    sources = design["sources"]
+    sources = transport_schedule(design["sources"], design.get("transport_regime"))
     if sources:
         rivers = ET.SubElement(root, "rivers")
         fields(rivers, {"riverNb": len(sources)})
@@ -313,6 +315,12 @@ def add_forcing(root, folder, dem, duration, layer_interval, design):
                     "rck": i,
                 },
             )
+
+        budget = sediment_budget(sources, classes, duration, design.get("sequence_bounds", []))
+        with (folder / "river_supply_budget.csv").open("w", newline="", encoding="utf-8") as out:
+            writer = csv.DictWriter(out, fieldnames=budget[0].keys())
+            writer.writeheader()
+            writer.writerows(budget)
 
     def ordered_periods(rows, label):
         last = 0.0

@@ -67,11 +67,13 @@ def test_inlet_volume_independent_of_mesh_area():
 
     force.getRivers = assign
     area = np.array([0.0, 5.0, 20.0])
-    normalize_inlets(
-        SimpleNamespace(force=force, FVmesh=SimpleNamespace(control_volumes=area))
-    )
+    force.rivTime = np.array([[0, 0.25], [0.25, 10]])
+    timing = SimpleNamespace(minDT=1, maxDT=4)
+    normalize_inlets(SimpleNamespace(force=force, input=timing, FVmesh=SimpleNamespace(control_volumes=area)))
     for t in (0, 1):
         force.getRivers(t)
+        assert timing.maxDT == (0.25 if t == 0 else 4)
+        assert timing.minDT == (0.25 if t == 0 else 1)
         np.testing.assert_allclose(force.rivQw * area, [0, 100, 200])
 
 

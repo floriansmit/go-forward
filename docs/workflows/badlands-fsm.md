@@ -90,6 +90,14 @@ Select `~/.local/share/go-forward/external-badlands-v2/env/bin/python`
 current PyPI meshplex package is not a substitute for the tested historical
 open-source fork. Do not install the Badlands solver into GO-Forward's `.venv`.
 
+## River mixtures and flood episodes
+
+In **Sediment supply**, choose **River mixtures** and select a dated interval or the full model. Enter mean water discharge in m³/s and total sediment in Mt/year. Percentages describe the mass mixture. Use the schedule editor for multiple rivers, migrating inlets or different mixtures between sequences. The prescribed budget uses class densities to report solid volumes. Water is shared across class rows in proportion to mass, so summing the rows counts each river once.
+
+In **Transport processes**, steady delivery is the default. Flood episodes set the recurrence, percentage of time in flood, and fractions of total water and sediment carried during that time. Sand and mud can have different flood shares while retaining their separate mass totals. Each inlet interval starts its own cycle. A shorter last cycle retains the same fractions. These episodes represent prescribed variations in river forcing over geological time. Badlands routes both phases using its native fluvial law. Stream-power exponents control the incision response to discharge and slope, while optional alluvial deposition allows settling in low-gradient reaches. Background hillslope diffusion retains the existing class settings.
+
+Prepared inputs include the native river schedule in `model.xml` and `river_supply_budget.csv` with amounts by interval, inlet, class and phase. GO-Forward limits transport steps at river transitions. Completed runs with layer-flow recording write the integrated inlet water and solid volumes in `runtime.json`. These are incoming volumes before erosion, downstream routing and deposition.
+
 ## Prepare And Run
 
 1. Select or create a Siliciclastics project.

@@ -50,6 +50,12 @@ def show_run_progress(run: Path, key: str):
         if steps:
             st.caption(f"Simulated {steps['total_years']:,g} years in {steps['count']:,} transport steps. "
                        f"Longest step {steps['longest_years']:,g} years.")
+            if "inlet_solid_m3_by_class" in steps:
+                solid = sum(steps["inlet_solid_m3_by_class"])
+                st.caption(f"River inputs over the accepted steps: {solid:,.4g} m³ of solid sediment and {steps['inlet_water_m3']:,.4g} m³ of water.")
+    if (run / "river_supply_budget.csv").exists():
+        st.download_button("Download river supply by sequence and class", (run / "river_supply_budget.csv").read_bytes(),
+                           "river_supply_budget.csv", mime="text/csv", key=key+"river_budget")
     if state.get("stage"):
         st.caption(state["stage"])
     if state.get("error"):

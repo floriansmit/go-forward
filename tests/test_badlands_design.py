@@ -93,3 +93,36 @@ def test_calibration_spatial_ties_and_datum(stratal_snapshot):
             well_trace(**kwargs, property_name="Environmental facies"),
             [np.nan, 4, 1, np.nan],
         )
+
+def test_mixed_flood_forcing_survives_native_xml_and_sequence_split(tmp_path):
+    import pandas as pd
+    from badlands_supply import mixed_sources
+
+    classes = [dict(name=name, density_kg_m3=density, erodibility=1e-6, thickness_m=1., grain_mm=.1)
+               for name, density in [("Sand", 2500.), ("Mud", 2000.)]]
+    row = {"inlet":"West", "start_yr":5., "end_yr":93., "x_m":500., "y_m":500.,
+           "water_m3_s":1., "load_Mt_yr":.01, "Sand (%)":70., "Mud (%)":30.}
+    with pytest.raises(ValueError, match="100%"):
+        mixed_sources([{**row, "Mud (%)":40.}], classes)
+    design = dict(curve=[[0.,0.],[100.,0.]], events=[], sources=mixed_sources([row],classes),
+                  classes=classes, active_m=1., metadata={"dem_source":"generated"},
+                  transport_regime=dict(period_yr=40.,event_fraction=.25,water_fraction=.5,load_fraction=.75,class_load_fractions={'Sand':.9,'Mud':.4}),
+                  sequence_bounds=[(10.,"Middle")])
+    settings = dict(nx=3, ny=3, duration_years=100., layer_interval_years=25., output_interval_years=50.,
+                    stream_power_m=.75, stream_power_n=1.2, alluvial_slope=.001, alluvial_fill=.5)
+    xml = ET.parse(prepare_run(tmp_path/"case", settings, design=design))
+    assert xml.findtext("sp_law/m") == "0.75"
+    assert xml.findtext("sp_law/slp_cr") == "0.001"
+    assert xml.findtext("sp_law/perc_dep") == "0.5"
+    r = xml.findall("rivers/river")
+    assert len(r) == 12
+    def integrate(column):
+        return sum((float(a.findtext("rend"))-float(a.findtext("rstart")))*float(a.findtext(column)) for a in r)
+    assert integrate("rQw") == pytest.approx(88*31557600.)
+    assert integrate("rQs") == pytest.approx(.88)
+    budget = pd.read_csv(tmp_path/"case/river_supply_budget.csv")
+    assert budget.mass_Mt.sum() == pytest.approx(.88)
+    assert budget.water_m3.sum() == pytest.approx(integrate("rQw"))
+    assert budget[budget.interval=="Base → Middle"].mass_Mt.sum() == pytest.approx(.15)
+    assert budget[budget.sediment=="Sand"].solid_km3.sum() == pytest.approx(.88*.7/2500)
+    assert budget[(budget.sediment=="Mud") & (budget.phase=="Flood")].mass_Mt.sum() == pytest.approx(.88*.3*.4)

@@ -19,8 +19,16 @@ FLOW_FIELDS = {
 def normalize_inlets(model):
     """Badlands adds inlet water to rainfall before multiplying by node area."""
     native = model.force.getRivers
+    transitions = np.unique(model.force.rivTime)
+    min_step, max_step = model.input.minDT, model.input.maxDT
 
     def get_rivers(time):
+        # Native Badlands samples river rates at the start of a transport step.
+        # End that step before any inlet opens, closes or changes flood phase.
+        i = transitions.searchsorted(time, side="right")
+        remaining = transitions[i] - time if i < len(transitions) else max_step
+        model.input.maxDT = min(max_step, remaining)
+        model.input.minDT = min(min_step, remaining)
         native(time)
         q = model.force.rivQw
         supplied = q != 0
@@ -39,6 +47,10 @@ def record_layer_flow(model):
         yield
         return
     steps = {"count": 0, "total_years": 0.0, "longest_years": 0.0}
+    has_rivers = getattr(getattr(model, "input", None), "riverNb", 0) > 0
+    if has_rivers:
+        steps["inlet_water_m3"] = 0.0
+        steps["inlet_solid_m3_by_class"] = [0.0] * max(1, model.force.rockNb)
     compute, write = flow.compute_sedflux, strata.write_hdf5_stratal
     current = None
     years = 0.0
@@ -62,6 +74,13 @@ def record_layer_flow(model):
             steps["count"] += 1
             steps["total_years"] += dt
             steps["longest_years"] = max(steps["longest_years"], dt)
+            if has_rivers:
+                # Integrate the inlet forcing on accepted process steps, before
+                # routing or mixing it with rainfall and eroded bed material.
+                steps["inlet_water_m3"] += dt * float(model.force.rivQw @ model.FVmesh.control_volumes)
+                load = dt * model.force.rivQs.sum(axis=0)
+                for i, volume in enumerate(load):
+                    steps["inlet_solid_m3_by_class"][i] += float(volume)
             if current != strata.step:
                 finish_layer()
                 current, years = strata.step, 0.0

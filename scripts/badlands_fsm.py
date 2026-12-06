@@ -122,7 +122,15 @@ def _write_run(run_dir, settings, dem, design):
         event = ET.SubElement(tectonic, "disp")
         for key, value in {"dstart": 0, "dend": duration, "dfile": "tectonics.csv"}.items():
             ET.SubElement(event, key).text = str(value)
-    section("sp_law", {"dep": 1, "m": 0.5, "n": 1.0, "erodibility": config["erodibility"]})
+    m, n = config.get("stream_power_m", 0.5), config.get("stream_power_n", 1.0)
+    if m < 0 or n <= 0:
+        raise ValueError("Discharge exponent must be non-negative and slope exponent positive.")
+    section("sp_law", {"dep": 1, "m": m, "n": n, "erodibility": config["erodibility"]})
+    if "alluvial_slope" in config:
+        if config["alluvial_slope"] <= 0 or not 0 < config.get("alluvial_fill", 0) <= 1:
+            raise ValueError("Alluvial deposition requires a positive gradient and a relief fraction in (0, 1].")
+        for tag, field in (("slp_cr", "alluvial_slope"), ("perc_dep", "alluvial_fill")):
+            ET.SubElement(root.find("sp_law"), tag).text = str(config[field])
     section("creep", {"caerial": config["aerial_diffusion"], "cmarine": config["marine_diffusion"]})
     if design is not None:
         from badlands_design import add_forcing

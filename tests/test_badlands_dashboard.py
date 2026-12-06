@@ -201,3 +201,18 @@ def test_age_framework_through_dashboard(dashboard_workspace,stratal_snapshot):
     app.file_uploader(key=mk+"csv").upload("picks.csv",b"well,marker,x_m,y_m,depth_m\nA,M,100,100,9").run()
     assert not app.exception and not app.error
     assert any("1 of 1 picks matched" in c.value and "1.00 m" in c.value for c in app.caption)
+
+
+def test_prepare_episodic_mixture_from_dashboard(dashboard_workspace):
+    project = dashboard_workspace("Siliciclastics", "siliciclastics")
+    key = "badlands::Smoke_siliciclastics::"
+    app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "dashboard/streamlit_app.py"), default_timeout=60).run()
+    app.radio(key=key+"riverpreset").set_value("River mixtures").run()
+    app.radio(key=key+"transport_timing").set_value("Background flow and flood episodes").run()
+    app.toggle(key=key+"floodplain").set_value(True).run()
+    next(b for b in app.button if b.label == "Prepare run").click().run()
+    assert not app.exception
+    run = next((project / "FSM pyBadlands/runs").iterdir())
+    assert (run/"river_supply_budget.csv").is_file()
+    assert json.loads((run/"settings.json").read_text())["model_builder"]["transport_regime"]["event_fraction"] == .2
+    assert any("river supply by sequence" in b.label for b in app.get("download_button"))
